@@ -3,6 +3,8 @@ import { cors } from "hono/cors";
 import { z } from "zod";
 import {
   placeholderWordList,
+  isDirection,
+  type Direction,
   type WordList,
   type FindResponse,
   type SessionResponse,
@@ -31,7 +33,9 @@ export interface AppOptions {
 
 const findBody = z.object({
   word: z.string().min(1),
-  direction: z.enum(["H", "V", "DD", "DU"]),
+  // All eight Directions, forward and reverse (ADR-0009); guarded by the shared
+  // predicate so the wire contract can never drift from the Direction type.
+  direction: z.string().refine(isDirection) as z.ZodType<Direction>,
   start: z.object({
     chunkX: z.number().int(),
     chunkY: z.number().int(),

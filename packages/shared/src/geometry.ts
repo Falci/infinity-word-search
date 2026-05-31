@@ -24,18 +24,14 @@ export interface Line {
 
 /**
  * Given two endpoint Cells from a drag-painted run, return the Find Line if the two
- * lie exactly on one of the four forward Directions — with the canonical (left-most;
- * top-most for vertical) start Cell — or null. Off-axis runs are rejected, not
- * snapped (CONTEXT). Runs shorter than the minimum are also rejected.
+ * lie exactly on one of the eight Directions — or null. The run is read in the drag's
+ * own order: `a` is the start (the Word's first letter) and the Direction is whichever
+ * of the eight the drag follows, including the reverse readings (CONTEXT / ADR-0009).
+ * Off-axis runs are rejected, not snapped. Runs shorter than the minimum are rejected.
  */
 export function lineBetween(a: Cell, b: Cell): Line | null {
-  const ax = globalX(a);
-  const ay = globalY(a);
-  const bx = globalX(b);
-  const by = globalY(b);
-
-  const dx = bx - ax;
-  const dy = by - ay;
+  const dx = globalX(b) - globalX(a);
+  const dy = globalY(b) - globalY(a);
   const adx = Math.abs(dx);
   const ady = Math.abs(dy);
 
@@ -43,14 +39,15 @@ export function lineBetween(a: Cell, b: Cell): Line | null {
   let length: number;
 
   if (dy === 0 && dx !== 0) {
-    direction = "H";
+    direction = dx > 0 ? "H" : "HR";
     length = adx + 1;
   } else if (dx === 0 && dy !== 0) {
-    direction = "V";
+    direction = dy > 0 ? "V" : "VR";
     length = ady + 1;
   } else if (adx === ady && adx !== 0) {
-    // A forward diagonal: reading left→right, it goes down (↘) or up (↗).
-    direction = dx * dy > 0 ? "DD" : "DU";
+    // A diagonal read in the drag's direction: ↘/↗ forward, ↖/↙ reverse.
+    if (dx > 0) direction = dy > 0 ? "DD" : "DU";
+    else direction = dy > 0 ? "DUR" : "DDR";
     length = adx + 1;
   } else {
     return null; // off-axis
@@ -58,7 +55,6 @@ export function lineBetween(a: Cell, b: Cell): Line | null {
 
   if (length < MIN_FIND_LENGTH) return null;
 
-  // Canonical start: the left-most endpoint (top-most for vertical, where dx === 0).
-  const start = direction === "V" ? (ay <= by ? a : b) : ax <= bx ? a : b;
-  return { direction, start: normalizeCell(start), length };
+  // Start is where the drag began — the Cell holding the Word's first letter.
+  return { direction, start: normalizeCell(a), length };
 }

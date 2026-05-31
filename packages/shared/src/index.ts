@@ -4,13 +4,17 @@
 // the project owner and drop in behind these same contracts.
 
 export { GRID_SEED } from "./seed";
-export { hash32, unitFloat } from "./hash";
+export { hash32, unitFloat, makeRng } from "./hash";
 export {
   type MarkovModel,
-  placeholderModel,
-  unigramProb,
-  sampleLetter,
+  gridModel,
+  weightProb,
   ALPHABET,
+  LETTERS,
+  WEIGHTS,
+  TOTAL_WEIGHT,
+  NEXT_LETTER_HINTS,
+  HINT_FOLLOW,
 } from "./markov";
 export {
   generateChunk,

@@ -1,6 +1,6 @@
-import { DIRECTIONS, type Direction } from "./direction";
+import { DIRECTIONS, REVERSE_OF, isReverse, type Direction } from "./direction";
 import { readRun } from "./grid";
-import { cellKey, type Cell } from "./address";
+import { advanceCell, cellKey, type Cell } from "./address";
 import type { WordList } from "./wordlist";
 
 /** A Find must span at least this many Cells (CONTEXT). */
@@ -41,10 +41,31 @@ export function validateFind(claim: FindClaim, wordList: WordList): ValidationRe
   return { valid: geometric && lexical, geometric, lexical };
 }
 
+function isPalindrome(word: string): boolean {
+  for (let i = 0, j = word.length - 1; i < j; i++, j--) {
+    if (word[i] !== word[j]) return false;
+  }
+  return true;
+}
+
 /**
  * The Occurrence key: a (Word, start Cell, Direction) identity. This is the unit of
  * the per-location tally ("Nth player to find TREE here").
+ *
+ * A palindrome reads identically both ways, so its forward and reverse Finds cover the
+ * same Cells and spell the same Word — those are one Occurrence, not two. We collapse a
+ * reverse-direction palindrome onto its forward reading (walk to the far endpoint and
+ * flip the Direction) so a Player can't score the same physical run twice (ADR-0009).
  */
 export function occurrenceKey(claim: FindClaim): string {
-  return `${claim.word.toUpperCase()}|${claim.direction}|${cellKey(claim.start)}`;
+  const word = claim.word.toUpperCase();
+  let direction = claim.direction;
+  let start = claim.start;
+
+  if (isReverse(direction) && isPalindrome(word)) {
+    start = advanceCell(start, DIRECTIONS[direction], word.length - 1);
+    direction = REVERSE_OF[direction];
+  }
+
+  return `${word}|${direction}|${cellKey(start)}`;
 }

@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { readRun, DIRECTIONS, createWordList, type Cell, type FindRequest } from "@iws/shared";
+import {
+  readRun,
+  DIRECTIONS,
+  advanceCell,
+  createWordList,
+  type Cell,
+  type FindRequest,
+} from "@iws/shared";
 import { createApp } from "./app";
 import { InMemoryStore } from "./store-memory";
 
@@ -55,6 +62,26 @@ describe("HTTP app", () => {
     expect(body.occurrenceCount).toBe(1);
     expect(body.jwt).toBeTypeOf("string");
     expect(body.jwt).not.toBe(jwt); // re-signed
+  });
+
+  it("POST /find accepts a reverse-direction Find at the request boundary (ADR-0009)", async () => {
+    const clock = { t: 1_700_000_000_000 };
+    // The same ↘ run, read back the other way (↖ from the far end), spells the reverse Word.
+    const reversed = realWord.split("").reverse().join("");
+    const revStart = advanceCell(start, DIRECTIONS.DD, realWord.length - 1);
+    const app = createApp({
+      store: new InMemoryStore(),
+      jwtSecret: secret,
+      wordList: createWordList([reversed]),
+      featuredWords: ["RAVEN", "FALCON", "WILLOW"],
+      now: () => clock.t,
+    });
+    const jwt = await mint(app);
+
+    const res = await app.request(findReq(jwt, { word: reversed, direction: "DDR", start: revStart }));
+    const body = await json(res);
+    expect(body.accepted).toBe(true);
+    expect(body.points).toBeGreaterThan(0);
   });
 
   it("POST /find rejects an invalid Find", async () => {

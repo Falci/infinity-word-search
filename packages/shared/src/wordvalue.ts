@@ -1,4 +1,4 @@
-import { placeholderModel, type MarkovModel } from "./markov";
+import { gridModel, type MarkovModel } from "./markov";
 
 /**
  * Total surprisal of a Word under the Markov model: −Σ log₂ P(letter | context)
@@ -21,6 +21,6 @@ export function surprisal(word: string, model: MarkovModel): number {
  * bonuses. Static per Word, computed from the shared model so the client's preview
  * and the server's authoritative figure always agree (ADR-0005 / ADR-0007).
  */
-export function wordValue(word: string, model: MarkovModel = placeholderModel): number {
+export function wordValue(word: string, model: MarkovModel = gridModel): number {
   return surprisal(word, model);
 }

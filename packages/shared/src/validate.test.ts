@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { validateFind, MIN_FIND_LENGTH } from "./validate";
+import { validateFind, occurrenceKey, MIN_FIND_LENGTH } from "./validate";
 import { readRun } from "./grid";
 import { DIRECTIONS } from "./direction";
+import { advanceCell } from "./address";
 import { createWordList } from "./wordlist";
 import type { Cell } from "./address";
 
@@ -56,5 +57,35 @@ describe("validateFind", () => {
     expect(validateFind({ word: "CA7", direction: "H", start: at(0, 0, 0, 0) }, list).valid).toBe(
       false,
     );
+  });
+
+  it("accepts a reverse reading: the same run read the other way spells its own Word", () => {
+    // Read four Cells forward, then claim the reversed string running back from the far end.
+    const fwdStart = at(0, 0, 2, 3);
+    const forward = readRun(fwdStart, DIRECTIONS.H, 4);
+    const reversed = forward.split("").reverse().join("");
+    const revStart = advanceCell(fwdStart, DIRECTIONS.H, 3); // the right-most Cell
+    const list = createWordList([reversed]);
+
+    const result = validateFind({ word: reversed, direction: "HR", start: revStart }, list);
+    expect(result).toEqual({ valid: true, geometric: true, lexical: true });
+  });
+});
+
+describe("occurrenceKey", () => {
+  it("distinguishes a Word from its reverse on the same physical run", () => {
+    const start = at(0, 0, 1, 1);
+    const forward = occurrenceKey({ word: "TREE", direction: "H", start });
+    const revStart = advanceCell(start, DIRECTIONS.H, 3);
+    const reverse = occurrenceKey({ word: "EERT", direction: "HR", start: revStart });
+    expect(forward).not.toEqual(reverse);
+  });
+
+  it("collapses a palindrome's forward and reverse Finds into one Occurrence", () => {
+    const start = at(0, 0, 1, 1);
+    const forward = occurrenceKey({ word: "LEVEL", direction: "H", start });
+    const revStart = advanceCell(start, DIRECTIONS.H, 4); // far end of the same run
+    const reverse = occurrenceKey({ word: "LEVEL", direction: "HR", start: revStart });
+    expect(reverse).toEqual(forward);
   });
 });

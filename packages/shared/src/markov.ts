@@ -1,65 +1,77 @@
 /**
- * The Markov model behind the Grid. The SAME model that weights the Generator's
- * letters also scores a Word's surprisal (ADR-0007: Word Value is the model's own
- * surprisal, not an external frequency list), so client and server agree by
- * construction.
+ * The Markov model behind the Grid. The SAME tables that weight the Generator's
+ * letters (see generator.ts) also score a Word's surprisal (ADR-0007: Word Value is
+ * the model's own surprisal, not an external frequency list). These tables are the
+ * single source of truth, imported by both sides, so the Generator and Word Value
+ * cannot drift.
  *
- * This is a PLACEHOLDER order-0 model built from English unigram frequencies — it
- * satisfies the contract (deterministic probabilities, grows surprisal with length
- * and letter rarity) so the rest of the system can be built and tested. The project
- * owner will supply the real higher-order transition tables; they implement the same
- * `MarkovModel` interface and nothing else changes.
+ * `gridModel` mirrors the Generator's per-letter conditional EXACTLY for the case the
+ * Generator actually biases on — the preceding letter in reading order (the left
+ * neighbour of a horizontal run): a `HINT_FOLLOW` chance of following a digraph hint,
+ * otherwise an English-weighted draw. So horizontal-run surprisal is faithful by
+ * construction; other orientations are a close approximation.
  */
 
 export interface MarkovModel {
-  /** How many preceding letters the model conditions on (0 = unigram). */
+  /** How many preceding letters the model conditions on (1 = previous letter). */
   readonly order: number;
   /**
-   * Probability of `letter` given the preceding `context` (the last `order`
-   * letters, possibly shorter at a word's start). Must be > 0 for every A–Z letter
-   * so surprisal is always finite.
+   * Probability of `letter` given the preceding `context` (its last `order` letters,
+   * possibly empty at a word's start). Always > 0 for every A–Z letter, so surprisal
+   * is finite.
    */
   prob(context: string, letter: string): number;
 }
 
 export const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-// Relative English letter frequencies (per-mille-ish). Normalized below.
-const FREQ: Record<string, number> = {
-  E: 127, T: 91, A: 82, O: 75, I: 70, N: 67, S: 63, H: 61, R: 60, D: 43,
-  L: 40, C: 28, U: 28, M: 24, W: 24, F: 22, G: 20, Y: 20, P: 19, B: 15,
-  V: 9.8, K: 7.7, J: 1.5, X: 1.5, Q: 0.95, Z: 0.74,
+// English-weighted letters, ordered most→least frequent (Generator letter pool).
+export const LETTERS: readonly string[] = [
+  "E", "T", "A", "O", "I", "N", "S", "H", "R", "D",
+  "L", "C", "U", "M", "W", "F", "G", "Y", "P", "B",
+  "V", "K", "J", "X", "Q", "Z",
+];
+
+// Approximate English letter frequencies, index-aligned with LETTERS.
+export const WEIGHTS: readonly number[] = [
+  12.0, 9.1, 8.1, 7.5, 7.0, 6.7, 6.3, 6.1, 6.0, 4.3,
+  4.0, 2.8, 2.8, 2.4, 2.4, 2.2, 2.0, 2.0, 1.9, 1.5,
+  1.0, 0.8, 0.15, 0.15, 0.1, 0.07,
+];
+
+export const TOTAL_WEIGHT = WEIGHTS.reduce((a, b) => a + b, 0);
+
+/** Small digraph bias: after a key letter, lean toward these followers. */
+export const NEXT_LETTER_HINTS: Record<string, readonly string[]> = {
+  Q: ["U"],
+  T: ["H", "R", "E", "A"],
+  H: ["E", "I", "A"],
+  E: ["R", "N", "D", "S"],
+  I: ["N", "T", "S"],
+  A: ["N", "R", "T"],
+  O: ["N", "R", "U"],
 };
 
-const FREQ_TOTAL = Object.values(FREQ).reduce((a, b) => a + b, 0);
+/** Chance the Generator follows a digraph hint instead of a weighted draw. */
+export const HINT_FOLLOW = 0.35;
 
-/** Normalized unigram probability of a single A–Z letter. */
-export function unigramProb(letter: string): number {
-  const f = FREQ[letter];
-  return f === undefined ? 0 : f / FREQ_TOTAL;
+const WEIGHT_OF: Record<string, number> = Object.fromEntries(
+  LETTERS.map((l, i) => [l, WEIGHTS[i]!]),
+);
+
+/** Marginal (context-free) probability of a single A–Z letter. */
+export function weightProb(letter: string): number {
+  return (WEIGHT_OF[letter] ?? 0) / TOTAL_WEIGHT;
 }
 
-/** The placeholder order-0 model used everywhere until the real tables land. */
-export const placeholderModel: MarkovModel = {
-  order: 0,
-  prob(_context, letter) {
-    return unigramProb(letter);
+export const gridModel: MarkovModel = {
+  order: 1,
+  prob(context, letter) {
+    const prev = context.length > 0 ? context[context.length - 1]! : "";
+    const base = weightProb(letter);
+    const hints = prev ? NEXT_LETTER_HINTS[prev] : undefined;
+    if (!hints) return base;
+    const hitFraction = hints.filter((h) => h === letter).length / hints.length;
+    return HINT_FOLLOW * hitFraction + (1 - HINT_FOLLOW) * base;
   },
 };
-
-/** Cumulative distribution over the alphabet, for sampling the Generator. */
-const CDF: Array<{ letter: string; cumulative: number }> = (() => {
-  let acc = 0;
-  return [...ALPHABET].map((letter) => {
-    acc += unigramProb(letter);
-    return { letter, cumulative: acc };
-  });
-})();
-
-/** Pick a letter from the model's unigram distribution given a uniform u ∈ [0,1). */
-export function sampleLetter(u: number): string {
-  for (const { letter, cumulative } of CDF) {
-    if (u < cumulative) return letter;
-  }
-  return "Z"; // floating-point tail guard
-}

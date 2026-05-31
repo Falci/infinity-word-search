@@ -58,10 +58,13 @@ found at least once. The unit of the per-location tally.
 _Avoid_: placement, instance, slot
 
 **Direction**:
-The orientation a Find runs in. Exactly four, all read toward increasing column
-(left→right); the canonical start cell is the left-most (top-most for vertical):
-horizontal (→), vertical (↓), diagonal-down (↘), diagonal-up (↗). Reversed
-readings do not count — the Generator is directional, so words emerge forward.
+The orientation a Find runs in. Eight: each of the four axes — horizontal, vertical,
+diagonal-down (↘), diagonal-up (↗) — is readable both ways, so a Word counts whether it
+runs forward (→ ↓ ↘ ↗) or reversed (← ↑ ↖ ↙). The canonical start cell is the Cell
+holding the Word's first letter, so the cells re-derive the Word reading in that
+Direction. Reversed readings count: they roughly double how often a real Word turns up
+in the procedural noise (ADR-0009). A palindrome reads the same both ways and so is a
+single Occurrence, not two.
 
 **Occurrence Count**:
 How many distinct players have found a given Occurrence. ("7th to find TREE here.")
