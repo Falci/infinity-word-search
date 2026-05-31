@@ -1,0 +1,160 @@
+# Infinity Word Search
+
+An infinite, procedurally-generated word-search game. Players scan a deterministic
+letter grid for real words and submit their finds; the server re-derives the same
+grid to validate each find and tallies how many players have found it.
+
+## Language
+
+**Grid**:
+The boundless field of letters the game is played on — conceptually infinite,
+materialized on demand. There is exactly one Grid, identical for every Player and
+fixed for all time (a static Generator seed); words can span Chunk boundaries.
+_Avoid_: board, map
+
+**Chunk**:
+A 10×10 block of cells; the unit in which the Grid is generated. Identified by a
+Chunk Coordinate and produced by the Generator as a 100-char string (indexed
+`localY*10 + localX`).
+_Avoid_: tile, block, page, region
+
+**Chunk Coordinate**:
+A signed integer pair `(chunkX, chunkY)` naming a Chunk. The Generator's key.
+Extends infinitely in every direction, including negatives.
+
+**Cell**:
+A single Grid position, addressed canonically by the explicit 4-tuple
+`(chunkX, chunkY, localX, localY)`.
+_Avoid_: square, tile
+
+**Local Offset**:
+`(localX, localY)`, each `0–9`, a Cell's position within its Chunk; localX runs
+left→right, localY runs top→bottom.
+
+**Generator**:
+The deterministic procedural function that produces the Grid's letters from a
+position. Weighted toward English (Markov chain) so real words emerge naturally.
+Client and server run the identical Generator.
+_Avoid_: seeder, noise function
+
+**Word List**:
+The static, finite dictionary a string must appear in to count as a valid Word.
+Held by both client and server.
+_Avoid_: dictionary, vocabulary
+
+**Word**:
+A string that appears in the Word List.
+
+**Find**:
+A player's validated claim that a Word occupies specific Grid cells in a specific
+Direction — an event. The thing the client submits and the server records. Must
+span at least 3 Cells and lie exactly on one Direction line (off-axis runs are
+rejected, not snapped).
+_Avoid_: match, hit, guess, discovery
+
+**Occurrence**:
+A specific located word-slot — a (Word, start cell, Direction) — that has been
+found at least once. The unit of the per-location tally.
+_Avoid_: placement, instance, slot
+
+**Direction**:
+The orientation a Find runs in. Exactly four, all read toward increasing column
+(left→right); the canonical start cell is the left-most (top-most for vertical):
+horizontal (→), vertical (↓), diagonal-down (↘), diagonal-up (↗). Reversed
+readings do not count — the Generator is directional, so words emerge forward.
+
+**Occurrence Count**:
+How many distinct players have found a given Occurrence. ("7th to find TREE here.")
+
+**Word Popularity**:
+How many times a given Word string has been found across the whole Grid, ignoring
+location. Tracked two ways: an all-time counter (cumulative finds, deduped only
+within each Player's 24h window) and a trailing-24h count (hourly buckets) used for
+the rolling Leaderboard.
+
+**Score**:
+A Player's personal points from their Finds. Each Find earns its Word Value, decayed
+by the Word's current Popularity (the more a Word has been found, the less it pays),
+times bonuses (first finder of an Occurrence, a Daily Word, the Bounty Word); the
+amount is frozen at find time. The JWT carries two: a trailing-24h Score (derived from the rolling found-set)
+and an all-time Score (monotonic, incremented by the server per validated Find). The
+server persists no Player's Score except the bounded top-N held by the Leaderboard.
+
+**Leaderboard**:
+Four ranked views: by Word (Word Popularity) and by Player (Score), each over all-time
+and a trailing 24h window. Word views come from the server's aggregate counters;
+Player views from bounded top-N structures the server updates from JWT-carried Scores
+on each Find. All-time Player ranking rests on disposable per-browser identities, so
+it is inherently soft; the 24h Player view is approximate — it ranks each Player's
+Score as of their last Find and drops Players idle over 24h.
+_Avoid_: ranking, high scores
+
+**Validation**:
+Confirming a Find is both *geometric* (those cells really spell the Word in that
+Direction) and *lexical* (the Word is in the Word List).
+
+**Player**:
+A participant identified by an anonymous id carried in a JWT — no account or login.
+The JWT in browser storage *is* the identity: ephemeral, no recovery; clearing
+storage yields a new Player. The unit of dedup, of the "distinct players" in
+Occurrence Count, and of rate limiting (alongside IP).
+_Avoid_: user, account, login
+
+**Featured Word List**:
+A curated subset of the Word List (no boring/vulgar entries) from which the Word of
+the Day is drawn. Lives server-side only and is never shipped to the client, so the
+day's word can't be looked up ahead of time.
+_Avoid_: secret list, daily list
+
+**Daily Words**:
+A set of ~10 Words the server selects deterministically from the Featured Word List
+each day and reveals to clients. Finding any of them carries a daily bonus. (A single
+daily word was too rare to bump into; the set keeps the goal reachable.)
+_Avoid_: word of the day (it is a set, not one word), daily word, target word
+
+**Bounty Word**:
+A single, global, **secret** Word drawn from the Featured Word List — never announced
+to clients. The first Player whose Find happens to land on it claims a large reward,
+which atomically rotates the Bounty to the next Word. One shared target at a time
+across all Players; a Player only learns they hit it after the fact.
+_Avoid_: featured word (overloaded with Featured Word List)
+
+**Word Value**:
+The intrinsic points a Word is worth before popularity decay and bonuses — its total
+surprisal under the Generator's Markov model (`−Σ log₂ P(letter | context)`). Grows
+with both length and letter-sequence improbability. Static per Word; computed from
+the shared module, so client (preview) and server (authoritative) agree.
+_Avoid_: rarity score, difficulty
+
+## Relationships
+
+- The **Grid** is composed of **Chunks**; each **Chunk** holds 100 **Cells**
+- A **Cell** is addressed by its **Chunk Coordinate** plus its **Local Offset**
+- The **Generator** produces every **Chunk** deterministically from its
+  **Chunk Coordinate**
+- A **Find** references a **Word**, a run of **Grid** cells, and a **Direction**
+- A **Find** lands on exactly one **Occurrence** (its Word + start cell + Direction)
+- **Occurrence Count** aggregates **Finds** by **Occurrence**; **Word Popularity**
+  aggregates **Finds** by **Word**
+- Each (**Player**, **Occurrence**) is recorded at most once — so Occurrence Count
+  is distinct Players, and a Player cannot farm one spot
+- A **Word** must appear in the **Word List**
+- The **Featured Word List** is a subset of the **Word List**; both the **Daily
+  Words** and the **Bounty Word** are drawn from it, so they are always findable and
+  lexically valid
+
+## Example dialogue
+
+> **Dev:** "When the player submits a **Find**, does the server look up where the
+> word was placed?"
+> **Domain expert:** "There is no placement — the **Generator** just makes
+> English-like letters. The server re-runs the **Generator** over those cells and
+> checks they spell the **Word**, then checks the **Word** is in the **Word List**."
+
+## Flagged ambiguities
+
+- "word" was used to mean both the string and the act of finding it — split into
+  **Word** (the string) and **Find** (the located claim).
+- "word of the day" implied one word but is a set of ~10 — renamed **Daily Words**.
+- "featured word" was overloaded — split into the **Featured Word List** (the curated
+  server-only list) and the **Bounty Word** (the single rotating global target).
