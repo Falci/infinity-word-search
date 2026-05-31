@@ -1,0 +1,21 @@
+{
+  "name": "infinity-word-search",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "pnpm -r --no-bail test",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build",
+    "dev:server": "pnpm --filter @iws/server dev",
+    "dev:client": "pnpm --filter @iws/client dev"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
