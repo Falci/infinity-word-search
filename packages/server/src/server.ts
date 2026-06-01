@@ -5,6 +5,7 @@ import { createApp } from "./app";
 import { InMemoryStore } from "./store-memory";
 import { RedisStore } from "./store-redis";
 import type { Store } from "./store";
+import { loadWordList } from "./wordlist-load";
 
 const config = loadConfig();
 
@@ -21,7 +22,10 @@ if (config.jwtSecret === "dev-insecure-secret-change-me") {
   console.warn("[iws] JWT_SECRET unset — using an insecure dev secret");
 }
 
-const app = createApp({ store, jwtSecret: config.jwtSecret });
+const wordList = loadWordList();
+console.log(`[iws] Word List loaded: ${wordList.size} words`);
+
+const app = createApp({ store, jwtSecret: config.jwtSecret, wordList });
 
 serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`[iws] server listening on http://localhost:${info.port}`);
