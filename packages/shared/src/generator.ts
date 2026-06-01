@@ -1,6 +1,7 @@
 import { GRID_SEED } from "./seed";
 import { makeRng } from "./hash";
 import { LETTERS, WEIGHTS, TOTAL_WEIGHT, NEXT_LETTER_HINTS, HINT_FOLLOW } from "./markov";
+import { LruCache } from "./lru";
 
 /** A Chunk is CHUNK_SIZE × CHUNK_SIZE Cells (ADR-0001 / CONTEXT). */
 export const CHUNK_SIZE = 10;
@@ -134,17 +135,17 @@ function computeChunk(chunkX: number, chunkY: number): string {
   return computeStageChunk(chunkX, chunkY, stageFor(chunkX, chunkY));
 }
 
-// Pure-function memoization: the Generator is referentially transparent, so caching
-// is always safe and keeps repeated reads (rendering, multi-chunk Find spans) cheap.
-const cache = new Map<string, string>();
-const CACHE_LIMIT = 4096;
+// Pure-function memoization: the Generator is referentially transparent, so caching is
+// always safe. An LRU bounds memory while keeping the working set hot — the Chunks the
+// viewport is actively rendering (and multi-chunk Find spans) survive eviction, instead
+// of the whole cache being dropped the moment it fills.
+const cache = new LruCache<string, string>(4096);
 
 export function generateChunk(chunkX: number, chunkY: number): string {
   const key = `${chunkX},${chunkY}`;
   let chunk = cache.get(key);
   if (chunk === undefined) {
     chunk = computeChunk(chunkX, chunkY);
-    if (cache.size >= CACHE_LIMIT) cache.clear();
     cache.set(key, chunk);
   }
   return chunk;

@@ -1,5 +1,10 @@
 # Session state moves server-side; the JWT is a bearer id (supersedes ADR-0003)
 
+> **Amended by ADR-0014:** the per-Player dedup set described here is keyed by
+> *Occurrence*; ADR-0014 rekeys the scoring guard to *Word* (a Player scores each Word
+> once). The sticky-24h TTL and server-side-state shape below are unchanged.
+
+
 ADR-0003 put the mutable session — all-time Score and the rolling-24h found-set — in
 the JWT, re-signed on every accepted Find. Two problems followed from putting mutable
 state in a client-held, client-resent token:

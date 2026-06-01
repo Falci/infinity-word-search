@@ -82,15 +82,18 @@ How many distinct players have found a given Occurrence. ("7th to find TREE here
 
 **Word Popularity**:
 How many times a given Word string has been found across the whole Grid, ignoring
-location. Tracked two ways: an all-time counter (cumulative finds, deduped only
-within each Player's 24h window) and a trailing-24h count (hourly buckets) used for
+location. Tracked two ways: an all-time counter (cumulative finds, deduped per Player —
+a Player adds at most one find per Word within their active ~24h window, since a Player
+scores each Word only once; ADR-0014) and a trailing-24h count (hourly buckets) used for
 the rolling Leaderboard.
 
 **Score**:
 A Player's personal points from their Finds. Each Find earns its Word Value, decayed
 by the Word's current Popularity (the more a Word has been found, the less it pays),
 times bonuses (first finder of an Occurrence, a Daily Word, the Bounty Word — whose
-bonus grows with how long it has been wanted); the amount is frozen at find time. The
+bonus grows with how long it has been wanted); the amount is frozen at find time. A
+Player scores each **Word** at most once — re-finding a Word already found, at any
+location, earns nothing and moves no counter (ADR-0014). The
 server keeps each active Player's Score in two forms — an all-time total (monotonic)
 and a trailing-24h total — both held server-side and keyed by the Player's id; they
 fade out after the Player goes inactive. The JWT carries only the Player's id, not
@@ -157,8 +160,11 @@ _Avoid_: rarity score, difficulty
 - A **Find** lands on exactly one **Occurrence** (its Word + start cell + Direction)
 - **Occurrence Count** aggregates **Finds** by **Occurrence**; **Word Popularity**
   aggregates **Finds** by **Word**
-- Each (**Player**, **Occurrence**) is recorded at most once — so Occurrence Count
-  is distinct Players, and a Player cannot farm one spot
+- A **Player** scores each **Word** at most once within their active window — finding
+  the same Word again, at any location, does not count and moves no counter (ADR-0014,
+  amending the earlier per-Occurrence scoring guard of ADR-0012). **Occurrence Count**
+  remains the distinct Players who scored a given Occurrence — a Player is counted at the
+  first Occurrence where they found the Word; later same-Word Finds are rejected
 - A **Word** must appear in the **Word List**
 - The **Featured Word List** is the secondary list intersected with the **Word List**;
   both the **Daily Words** and the **Bounty Word** are drawn from it, so they are always
@@ -181,3 +187,7 @@ _Avoid_: rarity score, difficulty
 - "word of the day" implied one word but is a set of ~10 — renamed **Daily Words**.
 - "featured word" was overloaded — split into the **Featured Word List** (the curated
   server-only list) and the **Bounty Word** (the single rotating global target).
+- "game session" (used in a feature request for per-Word uniqueness) implied a resettable
+  Game, but no such concept exists — resolved to the **Player** (the JWT bearer-id
+  lifetime). Uniqueness is per Player, reset only by clearing browser storage (a new
+  Player); the server backstop is sticky-24h, not permanent (ADR-0014).
