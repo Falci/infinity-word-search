@@ -1,4 +1,5 @@
-/** Browser-local persistence. The JWT in localStorage IS the Player identity (ADR-0003). */
+/** Browser-local persistence. The JWT in localStorage IS the Player identity — an
+ * immutable bearer id (ADR-0012), written once at mint and never re-signed. */
 const JWT_KEY = "iws.jwt";
 const FINDS_KEY = "iws.finds"; // own Finds, highlighted locally only (never others')
 

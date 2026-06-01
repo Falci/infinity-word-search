@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import { readRun, DIRECTIONS, createWordList, type Cell } from "@iws/shared";
 import { processFind, type FindDeps } from "./find";
 import { InMemoryStore } from "./store-memory";
-import { mintClaims, score24h } from "./session";
 
 const start: Cell = { chunkX: 0, chunkY: 0, localX: 1, localY: 1 };
 // A word the Grid genuinely spells at `start` going diagonal-down.
@@ -14,7 +13,6 @@ function deps(overrides: Partial<FindDeps> = {}): FindDeps {
     store: new InMemoryStore(),
     wordList: createWordList([realWord]),
     dailyWords: new Set<string>(),
-    pickBounty: () => "NEXTBOUNTY",
     ...overrides,
   };
 }
@@ -22,24 +20,24 @@ function deps(overrides: Partial<FindDeps> = {}): FindDeps {
 const request = { word: realWord, direction: "DD" as const, start };
 
 describe("processFind", () => {
-  it("accepts a valid Find, awards points, and tallies it", async () => {
+  it("accepts a valid Find, awards points, and returns server-side totals", async () => {
     const d = deps();
-    const res = await processFind(d, mintClaims(), request, ["ip:1", "player:p"], now);
+    const res = await processFind(d, "p1", request, ["ip:1", "player:p1"], now);
     expect(res.accepted).toBe(true);
     expect(res.points).toBeGreaterThan(0);
     expect(res.occurrenceCount).toBe(1);
     expect(res.wordTimesFound).toBe(1);
-    expect(res.claims.allTimeScore).toBe(res.points);
-    expect(score24h(res.claims.found, now)).toBe(res.points);
+    expect(res.allTimeScore).toBe(res.points);
+    expect(res.score24h).toBe(res.points);
   });
 
   it("rejects a Find the Grid does not spell", async () => {
     const d = deps({ wordList: createWordList(["ZZZZZ"]) });
     const res = await processFind(
       d,
-      mintClaims(),
+      "p1",
       { word: "ZZZZZ", direction: "DD", start },
-      ["ip:1", "player:p"],
+      ["ip:1", "player:p1"],
       now,
     );
     expect(res.accepted).toBe(false);
@@ -47,36 +45,66 @@ describe("processFind", () => {
     expect(res.points).toBe(0);
   });
 
-  it("rejects a duplicate Find by the same Player within 24h", async () => {
+  it("rejects a duplicate Find by the same Player within 24h (server-side dedup)", async () => {
     const d = deps();
-    const first = await processFind(d, mintClaims(), request, ["ip:1", "player:p"], now);
-    const second = await processFind(d, first.claims, request, ["ip:1", "player:p"], now + 2000);
+    await processFind(d, "p1", request, ["ip:1", "player:p1"], now);
+    const second = await processFind(d, "p1", request, ["ip:1", "player:p1"], now + 2000);
     expect(second.accepted).toBe(false);
     expect(second.reason).toBe("duplicate");
   });
 
+  it("is replay-proof: re-submitting an old Find never re-scores or re-tallies", async () => {
+    const d = deps();
+    const first = await processFind(d, "p1", request, ["ip:1", "player:p1"], now);
+    expect(first.occurrenceCount).toBe(1);
+    // Replay the exact same Find later — there is no client token to roll back, so the
+    // server-side dedup set rejects it before any counter moves (ADR-0012).
+    const replay = await processFind(d, "p1", request, ["ip:1", "player:p1"], now + 5000);
+    expect(replay.accepted).toBe(false);
+    expect(replay.reason).toBe("duplicate");
+    // A genuinely different Player on the same spot is only the 2nd finder — would read 3
+    // if the replay had leaked into the tally.
+    const p2 = await processFind(d, "p2", request, ["ip:2", "player:p2"], now + 10_000);
+    expect(p2.occurrenceCount).toBe(2);
+  });
+
   it("blocks a Find that exceeds the rate limit", async () => {
     const d = deps();
-    await processFind(d, mintClaims(), request, ["ip:1"], now);
-    const res = await processFind(d, mintClaims(), request, ["ip:1"], now + 100);
+    await processFind(d, "p1", request, ["ip:1"], now);
+    const res = await processFind(d, "p2", request, ["ip:1"], now + 100);
     expect(res.accepted).toBe(false);
     expect(res.reason).toBe("rate_limited");
   });
 
   it("pays a first-finder bonus to the first Player on an Occurrence", async () => {
     const d = deps();
-    const p1 = await processFind(d, mintClaims(), request, ["ip:1", "player:1"], now);
+    const p1 = await processFind(d, "p1", request, ["ip:1", "player:1"], now);
     // A different player, far enough apart to clear the rate window, same Occurrence.
-    const p2 = await processFind(d, mintClaims(), request, ["ip:2", "player:2"], now + 2000);
+    const p2 = await processFind(d, "p2", request, ["ip:2", "player:2"], now + 2000);
     expect(p1.points).toBeGreaterThan(p2.points); // first finder + zero popularity
     expect(p2.occurrenceCount).toBe(2);
   });
 
-  it("claims and rotates the Bounty when the Word matches", async () => {
+  it("claims the Bounty when the Word matches and rotates it away", async () => {
     const d = deps();
-    await d.store.setBountyIfUnset(realWord);
-    const res = await processFind(d, mintClaims(), request, ["ip:1", "player:p"], now);
+    await d.store.seedBounty([realWord], now); // realWord is the only eligible word
+    const res = await processFind(d, "p1", request, ["ip:1", "player:p1"], now);
     expect(res.bountyHit).toBe(true);
-    expect(await d.store.getBounty()).toBe("NEXTBOUNTY");
+    // Only realWord was eligible and it was just claimed → the pool is now empty.
+    expect(await d.store.getBounty()).toBeNull();
+  });
+
+  it("pays a Bounty more the longer it had been wanted", async () => {
+    const HOUR = 3_600_000;
+    const fresh = deps();
+    await fresh.store.seedBounty([realWord], now); // wanted as of `now`
+    const soon = await processFind(fresh, "p1", request, ["ip:1", "player:a"], now);
+
+    const aged = deps();
+    await aged.store.seedBounty([realWord], now - 8 * HOUR); // wanted 8h earlier
+    const later = await processFind(aged, "p2", request, ["ip:2", "player:b"], now);
+
+    expect(soon.bountyHit && later.bountyHit).toBe(true);
+    expect(later.points).toBeGreaterThan(soon.points);
   });
 });

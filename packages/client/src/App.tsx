@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Line } from "@iws/shared";
+import {
+  bountyEstimate,
+  validateFind,
+  MIN_FIND_LENGTH,
+  type BountyResponse,
+  type Line,
+  type WordList,
+} from "@iws/shared";
 import { GridView, type GridHandle, type Mode } from "./GridView";
 import { CoordModal } from "./CoordModal";
-import { mintSession, submitFind, fetchDaily } from "./api";
+import { mintSession, submitFind, fetchDaily, fetchBounty } from "./api";
+import { loadWordList } from "./wordlist";
 import {
   loadJwt,
   saveJwt,
@@ -19,12 +27,24 @@ interface Toast {
 
 export function App() {
   const jwt = useRef<string | null>(loadJwt());
+  // The Word List for local pre-Validation — the same artifact the server uses (ADR-0005),
+  // fetched once at startup. Null until it arrives; Finds defer to the server until then.
+  const wordList = useRef<WordList | null>(null);
   const [ready, setReady] = useState(jwt.current !== null);
   const [mode, setMode] = useState<Mode>("scroll");
   const [score, setScore] = useState(0);
   const [daily, setDaily] = useState<string[]>([]);
+  const [bounty, setBounty] = useState<BountyResponse | null>(null);
+  // Re-renders on a slow tick so the wanted Bounty's value climbs visibly over time.
+  const [, setTick] = useState(0);
   const [ownCells, setOwnCells] = useState<Set<string>>(() => loadOwnFindCells());
   const [toast, setToast] = useState<Toast | null>(null);
+
+  const refreshBounty = useCallback(() => {
+    fetchBounty()
+      .then(setBounty)
+      .catch(() => {});
+  }, []);
 
   // Where the viewport is centred, mirrored to the URL hash and the coord readout.
   const grid = useRef<GridHandle>(null);
@@ -72,6 +92,28 @@ export function App() {
       .catch(() => {});
   }, []);
 
+  // Fetch the Word List for local pre-Validation. Best-effort: on failure the local
+  // lexical gate just stays off and the server remains the backstop.
+  useEffect(() => {
+    loadWordList()
+      .then((wl) => {
+        wordList.current = wl;
+      })
+      .catch(() => {});
+  }, []);
+
+  // The public "most wanted" Bounty: load it, poll for other Players' claims, and tick
+  // a clock so its time-scaled value rises on screen between polls.
+  useEffect(() => {
+    refreshBounty();
+    const poll = setInterval(refreshBounty, 30_000);
+    const tick = setInterval(() => setTick((t) => t + 1), 5_000);
+    return () => {
+      clearInterval(poll);
+      clearInterval(tick);
+    };
+  }, [refreshBounty]);
+
   function flash(t: Toast) {
     setToast(t);
     setTimeout(() => setToast(null), 2200);
@@ -79,27 +121,39 @@ export function App() {
 
   async function handleSelect(line: Line, word: string) {
     if (!jwt.current) return;
-    if (word.length < 3) {
-      flash({ text: "Too short — 3+ letters", kind: "bad" });
+    const claim = { word, direction: line.direction, start: line.start };
+    // Validate locally before spending a network round-trip (and a rate-limit slot) on a
+    // Find the server would only reject. The Word is read off the Grid, so the geometric
+    // check is satisfied by construction; the real filter here is lexical (Word ∈ Word
+    // List). The server re-validates regardless (ADR-0002) — this is a UX/efficiency
+    // guard, never the source of truth, so until the Word List has loaded we defer to it.
+    const wl = wordList.current;
+    if (wl && !validateFind(claim, wl).valid) {
+      flash({
+        text:
+          word.length < MIN_FIND_LENGTH
+            ? "Too short — 3+ letters"
+            : `Not a word: ${word}`,
+        kind: "bad",
+      });
       return;
     }
     try {
-      const res = await submitFind(jwt.current, {
-        word,
-        direction: line.direction,
-        start: line.start,
-      });
-      jwt.current = res.jwt;
-      saveJwt(res.jwt);
+      const res = await submitFind(jwt.current, claim);
+      // The JWT is an immutable bearer id (ADR-0012) — nothing to store back; the Score
+      // comes back authoritatively from the server.
 
       if (res.accepted) {
-        setScore((s) => s + res.points);
+        setScore(res.allTimeScore);
         const next = new Set(ownCells);
         for (const k of lineCells(line)) next.add(k);
         setOwnCells(next);
         saveOwnFindCells(next);
         const bits = [`${word} +${res.points}`];
-        if (res.bountyHit) bits.push("💰 BOUNTY!");
+        if (res.bountyHit) {
+          bits.push("💰 BOUNTY!");
+          refreshBounty(); // the wanted Word just rotated globally
+        }
         if (res.dailyHit) bits.push("⭐ Daily");
         if (res.occurrenceCount === 1) bits.push("🥇 first here");
         else bits.push(`#${res.occurrenceCount} here`);
@@ -140,6 +194,19 @@ export function App() {
           {mode === "scroll" ? "✋ Pan" : "✏️ Select"}
         </button>
       </header>
+
+      {bounty?.word && (
+        <div
+          className="bounty"
+          title="Find this Word anywhere on the Grid to claim the Bounty — the longer it goes unfound, the more it pays"
+        >
+          <span className="bounty-tag">💰 MOST WANTED</span>
+          <span className="bounty-word">{bounty.word}</span>
+          <span className="bounty-points">
+            ≈ {bountyEstimate(bounty.word, Math.max(0, Date.now() - bounty.since) / 3_600_000)} pts
+          </span>
+        </div>
+      )}
 
       {daily.length > 0 && (
         <div className="daily" title="Find these for a bonus today">

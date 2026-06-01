@@ -1,10 +1,11 @@
 import type { LeaderboardEntry, LeaderboardWindow } from "@iws/shared";
 
 /**
- * The server's only persistence (ADR-0006): aggregate + bounded. Every method maps
- * to a native Redis primitive in the production implementation; an in-memory
- * implementation backs tests and local dev. There is NO per-Player and NO
- * (Player, Occurrence) table — dedup lives in the JWT (ADR-0003).
+ * The server's only persistence (ADR-0006): aggregate + bounded, plus per-Player state
+ * that is TTL-bounded to ~24h (ADR-0012). Every method maps to a native Redis
+ * primitive in the production implementation; an in-memory implementation backs tests
+ * and local dev. There is still NO permanent (Player, Occurrence) table — the dedup set
+ * is 24h-TTL'd and only prevents a Player re-scoring an Occurrence.
  */
 export interface Store {
   /** Increment an Occurrence's lifetime counter; returns the count after (the "Nth"). */
@@ -12,18 +13,34 @@ export interface Store {
 
   /**
    * Record one Find of a Word at `hourEpoch` (epoch hours): bumps the all-time
-   * counter, the current 24h hourly bucket, and the Word leaderboards. Returns the
-   * all-time count AFTER this Find.
+   * counter, the current 24h hourly bucket, and the Word leaderboards. Also retires the
+   * Word from Bounty eligibility — a Word found anywhere can never become the Bounty
+   * (CONTEXT: the Bounty is single-use). Returns the all-time count AFTER this Find.
    */
   recordWordFind(word: string, hourEpoch: number): Promise<number>;
 
-  /** Update the bounded Player leaderboards from JWT-carried Scores. */
-  recordPlayerScore(
+  /**
+   * Has this Player already found this Occurrence within the live dedup window? The
+   * server-side replay/dedup guard (ADR-0012): a replayed or rolled-back Find is
+   * rejected here before any shared counter moves. `now` lets the in-memory store
+   * model the sticky 24h TTL; the Redis store relies on key expiry and ignores it.
+   */
+  hasFoundOccurrence(playerId: string, occKey: string, now: number): Promise<boolean>;
+
+  /**
+   * Record an accepted Find for a Player: add the Occurrence to the dedup set (sticky
+   * 24h TTL, refreshed), add `points` to the all-time Score, add them to the current
+   * hourly bucket, update the bounded Player leaderboards, and return the Player's
+   * authoritative totals AFTER this Find. The 24h Score is summed from the trailing-24
+   * hourly buckets.
+   */
+  recordPlayerFind(
     playerId: string,
-    allTimeScore: number,
-    score24h: number,
+    occKey: string,
+    points: number,
     hourEpoch: number,
-  ): Promise<void>;
+    now: number,
+  ): Promise<{ allTimeScore: number; score24h: number }>;
 
   topWords(window: LeaderboardWindow, n: number, nowHour: number): Promise<LeaderboardEntry[]>;
   topPlayers(window: LeaderboardWindow, n: number, nowHour: number): Promise<LeaderboardEntry[]>;
@@ -38,17 +55,35 @@ export interface Store {
   /** Session-mint throttle for an IP. Returns true iff a new mint is allowed. */
   mintThrottleOk(ip: string, now: number): Promise<boolean>;
 
-  /** The current secret Bounty Word, or null if unset. */
-  getBounty(): Promise<string | null>;
-
-  /** Set the Bounty only if none is set (idempotent seeding on boot). */
-  setBountyIfUnset(word: string): Promise<void>;
+  /** The current public Bounty Word with when it was set (ms), or null if none. */
+  getBounty(): Promise<BountyState | null>;
 
   /**
-   * Atomically: if the current Bounty equals `word`, rotate it to `next` and return
-   * true (this Find claimed it); otherwise leave it and return false. Implemented
-   * with a Redis Lua script in production (ADR-0006); the race-free claim is the
+   * Seed the Bounty on boot if none is set: load `secondary` into the eligibility
+   * pool and pick an initial Bounty from it, stamped at `now`. Idempotent — a no-op
+   * once a Bounty exists, so it is safe to call on every boot / every instance.
+   */
+  seedBounty(secondary: readonly string[], now: number): Promise<void>;
+
+  /**
+   * Atomically: if the current Bounty equals `word`, rotate it to a fresh word drawn
+   * from the eligibility pool (never a Word found before), stamped at `nextSince`, and
+   * report the claim plus how long the claimed word had been wanted (`since`, ms). If
+   * the pool is exhausted the Bounty clears. Non-matching `word` → `{ claimed: false }`.
+   * A Redis Lua script in production (ADR-0006); the race-free single claim is the
    * whole point of the Bounty (CONTEXT).
    */
-  claimBountyIfMatch(word: string, next: string): Promise<boolean>;
+  claimBountyIfMatch(word: string, nextSince: number): Promise<BountyClaim>;
+}
+
+/** The public Bounty: the wanted Word and the epoch-ms it became wanted. */
+export interface BountyState {
+  readonly word: string;
+  readonly since: number;
+}
+
+/** Outcome of a Bounty claim attempt; `since` is the claimed word's wanted-since (ms). */
+export interface BountyClaim {
+  readonly claimed: boolean;
+  readonly since: number;
 }

@@ -50,7 +50,7 @@ describe("HTTP app", () => {
     expect(body.playerId).toBeTypeOf("string");
   });
 
-  it("POST /find accepts a valid Find and returns a re-signed JWT", async () => {
+  it("POST /find accepts a valid Find and returns authoritative totals (ADR-0012)", async () => {
     const clock = { t: 1_700_000_000_000 };
     const app = makeApp(clock);
     const jwt = await mint(app);
@@ -60,8 +60,39 @@ describe("HTTP app", () => {
     expect(body.accepted).toBe(true);
     expect(body.points).toBeGreaterThan(0);
     expect(body.occurrenceCount).toBe(1);
-    expect(body.jwt).toBeTypeOf("string");
-    expect(body.jwt).not.toBe(jwt); // re-signed
+    // The JWT is an immutable bearer id — no token is returned; the Score comes back.
+    expect(body.jwt).toBeUndefined();
+    expect(body.allTimeScore).toBe(body.points);
+    expect(body.score24h).toBe(body.points);
+  });
+
+  it("POST /find dedups across requests with the same (unchanged) token", async () => {
+    const clock = { t: 1_700_000_000_000 };
+    const app = makeApp(clock);
+    const jwt = await mint(app);
+
+    const ok = await json(await app.request(findReq(jwt, { word: realWord, direction: "DD", start })));
+    expect(ok.accepted).toBe(true);
+    clock.t += 2000; // clear the 1/s rate window
+    const dup = await json(await app.request(findReq(jwt, { word: realWord, direction: "DD", start })));
+    expect(dup.accepted).toBe(false);
+    expect(dup.reason).toBe("duplicate");
+  });
+
+  it("rate-limits by the proxy-appended IP, not a forged X-Forwarded-For claim (ADR-0013)", async () => {
+    const app = makeApp({ t: 1_700_000_000_000 }); // default trustedProxyHops = 1
+    const sess = (xff: string) =>
+      app.request("http://localhost/session", {
+        method: "POST",
+        headers: { "x-forwarded-for": xff },
+      });
+
+    // The proxy appends the real peer (203.0.113.7) on the right; the client forges the left.
+    expect((await sess("1.1.1.1, 203.0.113.7")).status).toBe(200);
+    // Same real client, only the forged claim changed → still the same IP → mint throttled.
+    expect((await sess("2.2.2.2, 203.0.113.7")).status).toBe(429);
+    // A genuinely different real peer is allowed — proving we key on the right hop.
+    expect((await sess("2.2.2.2, 198.51.100.9")).status).toBe(200);
   });
 
   it("POST /find accepts a reverse-direction Find at the request boundary (ADR-0009)", async () => {
@@ -109,6 +140,14 @@ describe("HTTP app", () => {
     const body = await json(res);
     expect(body.date).toBe("2026-05-31");
     expect(body.words.length).toBeGreaterThan(0);
+  });
+
+  it("GET /bounty publishes the current wanted Word from the secondary list", async () => {
+    const app = makeApp({ t: 1_700_000_000_000 });
+    const res = await app.request("/bounty");
+    const body = await json(res);
+    expect(["RAVEN", "FALCON", "WILLOW"]).toContain(body.word);
+    expect(body.since).toBe(1_700_000_000_000);
   });
 
   it("GET /leaderboard reflects a recorded Find", async () => {

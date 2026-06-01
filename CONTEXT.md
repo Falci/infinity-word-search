@@ -89,16 +89,18 @@ the rolling Leaderboard.
 **Score**:
 A Player's personal points from their Finds. Each Find earns its Word Value, decayed
 by the Word's current Popularity (the more a Word has been found, the less it pays),
-times bonuses (first finder of an Occurrence, a Daily Word, the Bounty Word); the
-amount is frozen at find time. The JWT carries two: a trailing-24h Score (derived from the rolling found-set)
-and an all-time Score (monotonic, incremented by the server per validated Find). The
-server persists no Player's Score except the bounded top-N held by the Leaderboard.
+times bonuses (first finder of an Occurrence, a Daily Word, the Bounty Word — whose
+bonus grows with how long it has been wanted); the amount is frozen at find time. The
+server keeps each active Player's Score in two forms — an all-time total (monotonic)
+and a trailing-24h total — both held server-side and keyed by the Player's id; they
+fade out after the Player goes inactive. The JWT carries only the Player's id, not
+their Score.
 
 **Leaderboard**:
 Four ranked views: by Word (Word Popularity) and by Player (Score), each over all-time
 and a trailing 24h window. Word views come from the server's aggregate counters;
-Player views from bounded top-N structures the server updates from JWT-carried Scores
-on each Find. All-time Player ranking rests on disposable per-browser identities, so
+Player views from bounded top-N structures the server updates from each Player's
+server-side Score on each Find. All-time Player ranking rests on disposable per-browser identities, so
 it is inherently soft; the 24h Player view is approximate — it ranks each Player's
 Score as of their last Find and drops Players idle over 24h.
 _Avoid_: ranking, high scores
@@ -114,10 +116,11 @@ storage yields a new Player. The unit of dedup, of the "distinct players" in
 Occurrence Count, and of rate limiting (alongside IP).
 _Avoid_: user, account, login
 
-**Featured Word List**:
-A curated subset of the Word List (no boring/vulgar entries) from which the Word of
-the Day is drawn. Lives server-side only and is never shipped to the client, so the
-day's word can't be looked up ahead of time.
+**Featured Word List** (the secondary list):
+The pool from which the Daily Words and the Bounty Word are drawn — a curated, clean,
+non-vulgar list of ~2048 words, intersected with the Word List at boot so every drawn
+Word is findable. Lives server-side only and is never shipped to the client, so the
+day's Daily Words can't be looked up ahead of time.
 _Avoid_: secret list, daily list
 
 **Daily Words**:
@@ -126,12 +129,16 @@ each day and reveals to clients. Finding any of them carries a daily bonus. (A s
 daily word was too rare to bump into; the set keeps the goal reachable.)
 _Avoid_: word of the day (it is a set, not one word), daily word, target word
 
-**Bounty Word**:
-A single, global, **secret** Word drawn from the Featured Word List — never announced
-to clients. The first Player whose Find happens to land on it claims a large reward,
-which atomically rotates the Bounty to the next Word. One shared target at a time
-across all Players; a Player only learns they hit it after the fact.
-_Avoid_: featured word (overloaded with Featured Word List)
+**Bounty Word** (the "most wanted" Word):
+A single, global, **public** Word drawn from the Featured Word List and announced to
+clients — shown as a wanted poster with its current, climbing value. The first Player
+whose Find lands on it claims the reward, which atomically rotates the Bounty to a fresh
+Word. One shared target at a time across all Players. Two rules shape it (ADR-0011):
+its reward grows with how long it has gone unclaimed (the longer **wanted**, the larger
+the payout), and it is **single-use** — a Word that has ever been found anywhere on the
+Grid is never chosen, so a claimed Bounty can never recur. When the eligibility pool is
+exhausted there is simply no active Bounty.
+_Avoid_: featured word (overloaded with Featured Word List); secret/bounty hunt
 
 **Word Value**:
 The intrinsic points a Word is worth before popularity decay and bonuses — its total
@@ -153,9 +160,11 @@ _Avoid_: rarity score, difficulty
 - Each (**Player**, **Occurrence**) is recorded at most once — so Occurrence Count
   is distinct Players, and a Player cannot farm one spot
 - A **Word** must appear in the **Word List**
-- The **Featured Word List** is a subset of the **Word List**; both the **Daily
-  Words** and the **Bounty Word** are drawn from it, so they are always findable and
-  lexically valid
+- The **Featured Word List** is the secondary list intersected with the **Word List**;
+  both the **Daily Words** and the **Bounty Word** are drawn from it, so they are always
+  findable and lexically valid
+- A **Word** found anywhere on the Grid is permanently removed from **Bounty Word**
+  eligibility — the Bounty is single-use and never recurs
 
 ## Example dialogue
 

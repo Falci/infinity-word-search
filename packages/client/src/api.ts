@@ -3,6 +3,7 @@ import type {
   FindResponse,
   SessionResponse,
   DailyResponse,
+  BountyResponse,
   LeaderboardResponse,
   LeaderboardSubject,
   LeaderboardWindow,
@@ -28,6 +29,11 @@ export async function submitFind(jwt: string, req: FindRequest): Promise<FindRes
 
 export async function fetchDaily(): Promise<DailyResponse> {
   const res = await fetch(`${BASE}/daily`);
+  return res.json();
+}
+
+export async function fetchBounty(): Promise<BountyResponse> {
+  const res = await fetch(`${BASE}/bounty`);
   return res.json();
 }
 

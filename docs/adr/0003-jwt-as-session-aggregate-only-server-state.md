@@ -1,5 +1,13 @@
 # JWT is the session; the server keeps only aggregate + bounded state
 
+> **Superseded by [ADR-0012](0012-session-state-server-side-jwt-is-bearer-id.md).**
+> Putting the mutable session (Score, found-set) in the JWT made dedup live in a
+> client-resent token, which is replayable, and let the found-set bloat the token.
+> Mutable session state now lives server-side in Redis, keyed by `playerId`; the JWT
+> is a bearer id only. The identity model below (ephemeral, anonymous, no recovery)
+> still stands — only *where the mutable state lives* changed.
+
+
 The game session lives in the JWT, not on the server. The token carries the
 Player's anonymous id, an all-time Score (monotonic, incremented by the server only
 on a validated Find), and a rolling-24h found-set from which the 24h Score derives.

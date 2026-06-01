@@ -7,7 +7,6 @@ import {
   type WordList,
 } from "@iws/shared";
 import type { Store } from "./store";
-import { recordFind, hasFound, score24h, type SessionClaims } from "./session";
 
 const HOUR_MS = 3_600_000;
 
@@ -16,8 +15,6 @@ export interface FindDeps {
   readonly wordList: WordList;
   /** Today's Daily Words (uppercased). */
   readonly dailyWords: ReadonlySet<string>;
-  /** Chooses the next secret Bounty Word when the current one is claimed. */
-  readonly pickBounty: () => string;
 }
 
 export interface ProcessResult {
@@ -28,14 +25,12 @@ export interface ProcessResult {
   readonly wordTimesFound: number;
   readonly bountyHit: boolean;
   readonly dailyHit: boolean;
-  /** The Player's claims after this Find (the HTTP layer signs them into a JWT). */
-  readonly claims: SessionClaims;
+  /** The Player's authoritative totals after this Find (0 on a rejected Find). */
+  readonly allTimeScore: number;
+  readonly score24h: number;
 }
 
-function reject(
-  claims: SessionClaims,
-  reason: ProcessResult["reason"],
-): ProcessResult {
+function reject(reason: ProcessResult["reason"]): ProcessResult {
   return {
     accepted: false,
     reason,
@@ -44,38 +39,41 @@ function reject(
     wordTimesFound: 0,
     bountyHit: false,
     dailyHit: false,
-    claims,
+    allTimeScore: 0,
+    score24h: 0,
   };
 }
 
 /**
- * The /find flow (ADR-0002): rate check → geometric+lexical Validation → dedup vs
- * the JWT found-set → score = Word Value × decay(Popularity) × bonuses → update
- * Redis → atomic Bounty check → return re-signable claims. Pure orchestration: no
- * HTTP, no JWT signing, so it is fully testable against any Store.
+ * The /find flow (ADR-0002, ADR-0012): rate check → geometric+lexical Validation →
+ * server-side dedup (the replay guard) → score = Word Value × decay(Popularity) ×
+ * bonuses → update Redis → atomic Bounty check → return the Player's new totals. Pure
+ * orchestration over a `playerId` and any Store: no HTTP, no JWT. The JWT is an
+ * immutable bearer id, so nothing here signs or mutates a token.
  */
 export async function processFind(
   deps: FindDeps,
-  claims: SessionClaims,
+  playerId: string,
   request: FindRequest,
   rateScopes: readonly string[],
   now: number,
 ): Promise<ProcessResult> {
   // 1. Rate limit (per-IP AND per-Player, combined windows).
   if (!(await deps.store.rateLimitOk(rateScopes, now))) {
-    return reject(claims, "rate_limited");
+    return reject("rate_limited");
   }
 
   // 2. Validate (geometric + lexical).
   const normalized: FindRequest = { ...request, word: request.word.toUpperCase() };
   if (!validateFind(normalized, deps.wordList).valid) {
-    return reject(claims, "invalid");
+    return reject("invalid");
   }
 
-  // 3. Dedup against the JWT's rolling-24h found-set.
+  // 3. Server-side dedup (ADR-0012): the replay/rollback guard. Reject BEFORE touching
+  // any shared counter, so a replayed Find can never inflate the tallies.
   const occKey = occurrenceKey(normalized);
-  if (hasFound(claims.found, occKey, now)) {
-    return reject(claims, "duplicate");
+  if (await deps.store.hasFoundOccurrence(playerId, occKey, now)) {
+    return reject("duplicate");
   }
 
   // 4. Tally + score.
@@ -85,7 +83,11 @@ export async function processFind(
 
   const firstFinder = occurrenceCount === 1;
   const dailyHit = deps.dailyWords.has(normalized.word);
-  const bountyHit = await deps.store.claimBountyIfMatch(normalized.word, deps.pickBounty());
+  // Claiming the Bounty rotates it to a fresh word and tells us how long it had been
+  // wanted, so the reward can scale with the wait (CONTEXT / ADR-0011).
+  const claim = await deps.store.claimBountyIfMatch(normalized.word, now);
+  const bountyHit = claim.claimed;
+  const bountyHoursWanted = bountyHit ? (now - claim.since) / HOUR_MS : 0;
 
   const points = scoreFind({
     wordValue: wordValue(normalized.word),
@@ -93,15 +95,17 @@ export async function processFind(
     firstFinder,
     daily: dailyHit,
     bounty: bountyHit,
+    bountyHoursWanted,
   });
 
-  // 5. Re-sign claims + update the bounded Player leaderboards.
-  const nextClaims = recordFind(claims, occKey, points, now);
-  await deps.store.recordPlayerScore(
-    nextClaims.playerId,
-    nextClaims.allTimeScore,
-    score24h(nextClaims.found, now),
+  // 5. Record the Find server-side (dedup set + Score + buckets + leaderboards) and read
+  // back the Player's authoritative totals.
+  const { allTimeScore, score24h } = await deps.store.recordPlayerFind(
+    playerId,
+    occKey,
+    points,
     hourEpoch,
+    now,
   );
 
   return {
@@ -111,6 +115,7 @@ export async function processFind(
     wordTimesFound,
     bountyHit,
     dailyHit,
-    claims: nextClaims,
+    allTimeScore,
+    score24h,
   };
 }

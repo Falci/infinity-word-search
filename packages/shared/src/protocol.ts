@@ -25,11 +25,19 @@ export interface FindResponse {
   readonly wordTimesFound: number;
   readonly bountyHit: boolean;
   readonly dailyHit: boolean;
-  /** Re-signed session token, to be stored back in localStorage. */
-  readonly jwt: string;
+  /**
+   * The Player's authoritative totals AFTER this Find, read back from server state
+   * (ADR-0012). Meaningful only when `accepted` (both 0 on a rejected Find). The JWT
+   * is an immutable bearer id, so there is nothing to re-sign or store back.
+   */
+  readonly allTimeScore: number;
+  readonly score24h: number;
 }
 
-/** POST /session response — a freshly minted anonymous session. */
+/**
+ * POST /session response — a freshly minted anonymous session. The JWT is an immutable
+ * bearer id carrying only the playerId; mutable state lives server-side (ADR-0012).
+ */
 export interface SessionResponse {
   readonly jwt: string;
   readonly playerId: string;
@@ -39,6 +47,16 @@ export interface SessionResponse {
 export interface DailyResponse {
   readonly date: string; // YYYY-MM-DD (UTC)
   readonly words: readonly string[];
+}
+
+/**
+ * GET /bounty response — the public "most wanted" Word. `since` is the epoch-ms the
+ * Word became wanted; clients recompute its (time-scaled) value live from it. `word` is
+ * null only if the eligibility pool is exhausted.
+ */
+export interface BountyResponse {
+  readonly word: string | null;
+  readonly since: number;
 }
 
 export type LeaderboardSubject = "word" | "player";

@@ -105,6 +105,35 @@ body,
   z-index: 5;
 }
 
+.bounty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  font-size: 13px;
+  color: #ffd76a;
+  background: linear-gradient(90deg, #2a1d05cc, #0a0e14aa);
+  border-bottom: 1px solid #3a2c0a;
+  white-space: nowrap;
+  overflow-x: auto;
+  z-index: 5;
+}
+.bounty-tag {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  font-size: 11px;
+  color: #ffb454;
+}
+.bounty-word {
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #fff3d6;
+}
+.bounty-points {
+  color: #c8a24a;
+  font-variant-numeric: tabular-nums;
+}
+
 .grid-view {
   position: relative;
   flex: 1;

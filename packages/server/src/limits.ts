@@ -16,3 +16,9 @@ export const RATE_WINDOWS: readonly RateWindow[] = [
 
 /** Session mint throttle: ~1 new Player per IP per 5 minutes (ADR-0003). */
 export const MINT_THROTTLE: RateWindow = { ms: 5 * 60_000, max: 1 };
+
+/**
+ * Sticky 24h dedup window (ADR-0012): a Player's found-set lives this long, refreshed
+ * on each Find, so an Occurrence becomes re-findable only after ~24h of full inactivity.
+ */
+export const FOUND_TTL_MS = 24 * 3_600_000;

@@ -9,7 +9,15 @@ describe("createWordList", () => {
     expect(list.has("dog")).toBe(false);
   });
 
-  it("reports its size", () => {
-    expect(createWordList(["a", "b", "B"]).size).toBe(2);
+  it("reports its size, deduping case-insensitively", () => {
+    expect(createWordList(["sun", "cat", "CAT"]).size).toBe(2);
+  });
+
+  it("drops words below the minimum Word length", () => {
+    const list = createWordList(["a", "to", "cat", "tree"]);
+    expect(list.size).toBe(2);
+    expect(list.has("cat")).toBe(true);
+    expect(list.has("to")).toBe(false);
+    expect(list.has("a")).toBe(false);
   });
 });

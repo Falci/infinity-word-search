@@ -17,7 +17,7 @@ packages/
             Generator, Word List, Find geometry, Word-Value scoring, the wire
             protocol. Parity is guaranteed by there being one implementation.
   server/   Thin Node (Hono) + Redis backend: validates Finds, tallies aggregates,
-            mints/re-signs the session JWT.
+            holds per-Player Score + dedup in Redis, mints the bearer JWT.
   client/   React + Vite. Hand-rolled chunk virtualization (ADR-0004).
 ```
 
@@ -35,21 +35,25 @@ packages/
 
 ## HTTP surface
 
-The JWT (in `localStorage`) is the session identity (ADR-0003); it travels in the
-`Authorization: Bearer` header and is re-signed on every accepted Find. There is **no
-grid endpoint** — the client generates the Grid itself.
+The JWT (in `localStorage`) is an **immutable bearer id** carrying only the playerId
+(ADR-0012, superseding ADR-0003); it travels in the `Authorization: Bearer` header and
+is minted once — never re-signed. All mutable state (Score, dedup) lives server-side in
+Redis. There is **no grid endpoint** — the client generates the Grid itself.
 
 | Method & path | Body / query | Returns |
 | --- | --- | --- |
 | `POST /session` | — (IP-throttled, ~1/IP/5min) | `{ jwt, playerId }` |
-| `POST /find` | `{ word, direction, start:{chunkX,chunkY,localX,localY} }` + Bearer JWT | `{ accepted, reason?, points, occurrenceCount, wordTimesFound, bountyHit, dailyHit, jwt }` |
+| `POST /find` | `{ word, direction, start:{chunkX,chunkY,localX,localY} }` + Bearer JWT | `{ accepted, reason?, points, occurrenceCount, wordTimesFound, bountyHit, dailyHit, allTimeScore, score24h }` |
 | `GET /daily` | — | `{ date, words[] }` (day-cacheable) |
+| `GET /bounty` | — | `{ word, since }` (client prices it live) |
 | `GET /leaderboard` | `?subject=word\|player&window=all\|24h&n=` | `{ subject, window, entries[] }` |
 
 `/find` flow (`server/src/find.ts`): per-IP **and** per-Player combined rate check
-(1/s · 10/min · 300/h) → geometric + lexical Validation → dedup vs the JWT's
-rolling-24h found-set → `points = WordValue × decay(Popularity) × bonuses` → update
-Redis → **atomic** Bounty claim+rotate (Lua) → re-sign JWT.
+(1/s · 10/min · 300/h) → geometric + lexical Validation → **server-side dedup** (the
+replay guard, ADR-0012) → `points = WordValue × decay(Popularity) × bonuses` → update
+Redis (Occurrence + Word tallies, per-Player Score + 24h buckets + leaderboards) →
+**atomic** Bounty claim+rotate (Lua) → return the Player's new totals. The JWT is never
+touched.
 
 ## Running it
 
@@ -77,9 +81,17 @@ somewhere fresh.
 ### Production notes (ADR-0006)
 
 Single long-lived Node process with Redis on the same box, behind a reverse proxy for
-TLS + static serving. Set `REDIS_URL`, a strong `JWT_SECRET`, and `PORT`. All state is
-aggregate + bounded Redis primitives — the process holds none, so restart/deploy is
-safe.
+TLS + static serving. Set `REDIS_URL`, a strong `JWT_SECRET`, and `PORT`. State is
+aggregate + bounded Redis primitives plus per-Player keys that TTL out (~24h) — the
+process holds none, so restart/deploy is safe.
+
+**Client-IP trust (ADR-0013).** Rate limiting and the mint throttle key on the client
+IP, so it must not be forgeable. The process binds to `127.0.0.1` by default (`HOST`) so
+the proxy is the only ingress, and reads the real IP from `X-Forwarded-For` counting
+`TRUSTED_PROXY_HOPS` (default 1) from the **right** — never the forgeable leftmost entry.
+Point that count at however many proxies you actually run, and have the proxy set the
+header (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). Do **not**
+expose the process directly (`HOST=0.0.0.0` on an open port re-opens IP forgery).
 
 ## Status
 

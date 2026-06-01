@@ -35,12 +35,38 @@ describe("InMemoryStore — occurrence + word tallies", () => {
   });
 });
 
-describe("InMemoryStore — player leaderboards", () => {
-  it("ranks players by all-time score using the latest reported value", async () => {
+describe("InMemoryStore — player dedup + score (ADR-0012)", () => {
+  const DAY = 24 * HOUR;
+
+  it("records a found Occurrence and dedups it within the sticky window", async () => {
     const s = new InMemoryStore();
-    await s.recordPlayerScore("p1", 50, 50, 0);
-    await s.recordPlayerScore("p2", 80, 80, 0);
-    await s.recordPlayerScore("p1", 120, 70, 0); // p1 climbs
+    expect(await s.hasFoundOccurrence("p", "occ", 1000)).toBe(false);
+    await s.recordPlayerFind("p", "occ", 10, 0, 1000);
+    expect(await s.hasFoundOccurrence("p", "occ", 2000)).toBe(true);
+  });
+
+  it("lets the dedup set lapse after ~24h of inactivity", async () => {
+    const s = new InMemoryStore();
+    await s.recordPlayerFind("p", "occ", 10, 0, 1000);
+    expect(await s.hasFoundOccurrence("p", "occ", 1000 + DAY + 1)).toBe(false);
+  });
+
+  it("accumulates the all-time Score and sums only the trailing-24 buckets for 24h", async () => {
+    const s = new InMemoryStore();
+    const r1 = await s.recordPlayerFind("p", "o1", 10, 0, 0);
+    expect(r1.allTimeScore).toBe(10);
+    expect(r1.score24h).toBe(10);
+    // A second Find 30 epoch-hours later: all-time keeps both, 24h drops the old bucket.
+    const r2 = await s.recordPlayerFind("p", "o2", 30, 30, 30 * HOUR);
+    expect(r2.allTimeScore).toBe(40);
+    expect(r2.score24h).toBe(30);
+  });
+
+  it("ranks players by accumulated all-time score", async () => {
+    const s = new InMemoryStore();
+    await s.recordPlayerFind("p1", "a", 50, 0, 0);
+    await s.recordPlayerFind("p2", "b", 80, 0, 0);
+    await s.recordPlayerFind("p1", "c", 70, 0, 0); // p1 climbs to 120
     const top = await s.topPlayers("all", 10, 0);
     expect(top.map((e) => e.name)).toEqual(["p1", "p2"]);
     expect(top[0]!.score).toBe(120);
@@ -48,8 +74,8 @@ describe("InMemoryStore — player leaderboards", () => {
 
   it("drops players idle beyond 24h from the 24h board", async () => {
     const s = new InMemoryStore();
-    await s.recordPlayerScore("idle", 90, 90, 0);
-    await s.recordPlayerScore("active", 40, 40, 30);
+    await s.recordPlayerFind("idle", "a", 90, 0, 0);
+    await s.recordPlayerFind("active", "b", 40, 30, 30 * HOUR);
     const top = await s.topPlayers("24h", 10, 30);
     expect(top.map((e) => e.name)).toEqual(["active"]);
   });
@@ -73,20 +99,47 @@ describe("InMemoryStore — rate limiting", () => {
 });
 
 describe("InMemoryStore — bounty", () => {
-  it("seeds once and exposes the current bounty", async () => {
+  it("seeds once from the secondary list and exposes the word + since-stamp", async () => {
     const s = new InMemoryStore();
-    await s.setBountyIfUnset("FALCON");
-    await s.setBountyIfUnset("RAVEN"); // ignored
-    expect(await s.getBounty()).toBe("FALCON");
+    await s.seedBounty(["FALCON", "RAVEN", "HERON"], 1000);
+    await s.seedBounty(["IGNORED"], 9999); // already seeded → no-op
+    const b = await s.getBounty();
+    expect(b).not.toBeNull();
+    expect(["FALCON", "RAVEN", "HERON"]).toContain(b!.word);
+    expect(b!.since).toBe(1000);
   });
 
-  it("claims atomically and rotates, and rejects a non-matching word", async () => {
+  it("rejects a non-matching word and reports no claim", async () => {
     const s = new InMemoryStore();
-    await s.setBountyIfUnset("FALCON");
-    expect(await s.claimBountyIfMatch("RAVEN", "NEXT")).toBe(false);
-    expect(await s.claimBountyIfMatch("FALCON", "NEXT")).toBe(true);
-    expect(await s.getBounty()).toBe("NEXT");
-    expect(await s.claimBountyIfMatch("FALCON", "OTHER")).toBe(false); // already rotated
+    await s.seedBounty(["FALCON"], 1000);
+    const miss = await s.claimBountyIfMatch("RAVEN", 5000);
+    expect(miss.claimed).toBe(false);
+    expect((await s.getBounty())!.word).toBe("FALCON");
+  });
+
+  it("claims atomically, rotates to a different eligible word, and prices the wait", async () => {
+    const s = new InMemoryStore();
+    await s.seedBounty(["FALCON", "RAVEN"], 1000);
+    const word = (await s.getBounty())!.word;
+
+    const claim = await s.claimBountyIfMatch(word, 5000);
+    expect(claim.claimed).toBe(true);
+    expect(claim.since).toBe(1000); // how long the claimed word had been wanted
+
+    const next = await s.getBounty();
+    expect(next!.word).not.toBe(word); // rotated to the other word
+    expect(next!.since).toBe(5000);
+    expect((await s.claimBountyIfMatch(word, 9000)).claimed).toBe(false); // old word gone
+  });
+
+  it("never picks a word that was found anywhere on the grid", async () => {
+    const s = new InMemoryStore();
+    await s.recordWordFind("RAVEN", 0); // found before seeding
+    await s.seedBounty(["FALCON", "RAVEN"], 1000);
+    expect((await s.getBounty())!.word).toBe("FALCON"); // RAVEN was retired
+
+    await s.claimBountyIfMatch("FALCON", 2000); // only RAVEN left, but it's ineligible
+    expect(await s.getBounty()).toBeNull(); // pool exhausted → no bounty
   });
 
   it("throttles session mints per IP", async () => {

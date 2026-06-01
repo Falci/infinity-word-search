@@ -50,6 +50,7 @@ export {
   createWordList,
   placeholderWordList,
   PLACEHOLDER_WORDS,
+  MIN_WORD_LENGTH,
 } from "./wordlist";
 export {
   type FindClaim,
@@ -63,12 +64,16 @@ export {
   scoreFind,
   popularityDecay,
   BONUS_MULTIPLIERS,
+  BOUNTY_TUNING,
+  bountyMultiplier,
+  bountyEstimate,
 } from "./scoring";
 export type {
   FindRequest,
   FindResponse,
   SessionResponse,
   DailyResponse,
+  BountyResponse,
   LeaderboardSubject,
   LeaderboardWindow,
   LeaderboardEntry,

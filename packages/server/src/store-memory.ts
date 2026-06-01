@@ -1,6 +1,6 @@
 import type { LeaderboardEntry, LeaderboardWindow } from "@iws/shared";
-import type { Store } from "./store";
-import { RATE_WINDOWS, MINT_THROTTLE, type RateWindow } from "./limits";
+import type { Store, BountyState, BountyClaim } from "./store";
+import { RATE_WINDOWS, MINT_THROTTLE, FOUND_TTL_MS, type RateWindow } from "./limits";
 
 /**
  * In-memory Store for tests and local dev. Mirrors the semantics of the Redis
@@ -15,9 +15,18 @@ export class InMemoryStore implements Store {
   private playerAll = new Map<string, number>();
   /** playerId -> { score24h, lastHour } for the approximate 24h board. */
   private player24h = new Map<string, { score: number; lastHour: number }>();
+  /** playerId -> (hourEpoch -> points), the per-Player buckets the 24h Score sums. */
+  private playerHourly = new Map<string, Map<number, number>>();
+  /**
+   * playerId -> { occ, expiresAt }: the dedup set (ADR-0012). The whole set's expiry is
+   * pushed out on each add (sticky 24h TTL), mirroring the Redis key's refreshed PEXPIRE.
+   */
+  private playerFound = new Map<string, { occ: Set<string>; expiresAt: number }>();
   /** scope -> (windowStart -> count) fixed-window counters. */
   private rate = new Map<string, Map<number, number>>();
-  private bounty: string | null = null;
+  private bounty: BountyState | null = null;
+  /** Secondary Words still eligible to become the Bounty (never found, not current). */
+  private eligible = new Set<string>();
 
   async incrOccurrence(occKey: string): Promise<number> {
     const n = (this.occ.get(occKey) ?? 0) + 1;
@@ -31,17 +40,44 @@ export class InMemoryStore implements Store {
     let buckets = this.wordHourly.get(word);
     if (!buckets) this.wordHourly.set(word, (buckets = new Map()));
     buckets.set(hourEpoch, (buckets.get(hourEpoch) ?? 0) + 1);
+    this.eligible.delete(word); // a found Word can never become the Bounty
     return n;
   }
 
-  async recordPlayerScore(
+  async hasFoundOccurrence(playerId: string, occKey: string, now: number): Promise<boolean> {
+    const entry = this.playerFound.get(playerId);
+    if (!entry || entry.expiresAt <= now) return false; // expired set reads as empty
+    return entry.occ.has(occKey);
+  }
+
+  async recordPlayerFind(
     playerId: string,
-    allTimeScore: number,
-    score24h: number,
+    occKey: string,
+    points: number,
     hourEpoch: number,
-  ): Promise<void> {
+    now: number,
+  ): Promise<{ allTimeScore: number; score24h: number }> {
+    // Dedup set: reset if the sticky window had lapsed, then add and push the expiry out.
+    let found = this.playerFound.get(playerId);
+    if (!found || found.expiresAt <= now) {
+      this.playerFound.set(playerId, (found = { occ: new Set(), expiresAt: 0 }));
+    }
+    found.occ.add(occKey);
+    found.expiresAt = now + FOUND_TTL_MS;
+
+    // All-time Score: the server-side counter is now the source of truth.
+    const allTimeScore = (this.playerAll.get(playerId) ?? 0) + points;
     this.playerAll.set(playerId, allTimeScore);
+
+    // 24h Score: add to the current hourly bucket, then sum the trailing-24 buckets.
+    let buckets = this.playerHourly.get(playerId);
+    if (!buckets) this.playerHourly.set(playerId, (buckets = new Map()));
+    buckets.set(hourEpoch, (buckets.get(hourEpoch) ?? 0) + points);
+    let score24h = 0;
+    for (const [hour, p] of buckets) if (hour > hourEpoch - 24) score24h += p;
+
     this.player24h.set(playerId, { score: score24h, lastHour: hourEpoch });
+    return { allTimeScore, score24h };
   }
 
   async topWords(window: LeaderboardWindow, n: number, nowHour: number): Promise<LeaderboardEntry[]> {
@@ -84,18 +120,36 @@ export class InMemoryStore implements Store {
     return true;
   }
 
-  async getBounty(): Promise<string | null> {
+  async getBounty(): Promise<BountyState | null> {
     return this.bounty;
   }
 
-  async setBountyIfUnset(word: string): Promise<void> {
-    if (this.bounty === null) this.bounty = word;
+  async seedBounty(secondary: readonly string[], now: number): Promise<void> {
+    if (this.bounty !== null) return;
+    // Exclude any Word already found before this seeding (the single-use rule still
+    // holds across a restart that re-seeds onto existing find history).
+    for (const w of secondary) if (!this.wordAll.has(w)) this.eligible.add(w);
+    const first = this.takeRandomEligible();
+    if (first !== null) this.bounty = { word: first, since: now };
   }
 
-  async claimBountyIfMatch(word: string, next: string): Promise<boolean> {
-    if (this.bounty !== word) return false;
-    this.bounty = next;
-    return true;
+  async claimBountyIfMatch(word: string, nextSince: number): Promise<BountyClaim> {
+    if (this.bounty === null || this.bounty.word !== word) {
+      return { claimed: false, since: 0 };
+    }
+    const since = this.bounty.since;
+    const next = this.takeRandomEligible();
+    this.bounty = next === null ? null : { word: next, since: nextSince };
+    return { claimed: true, since };
+  }
+
+  /** Remove and return a uniformly-random eligible Word, or null if the pool is empty. */
+  private takeRandomEligible(): string | null {
+    if (this.eligible.size === 0) return null;
+    const pool = [...this.eligible];
+    const pick = pool[Math.floor(Math.random() * pool.length)]!;
+    this.eligible.delete(pick);
+    return pick;
   }
 
   // --- fixed-window rate-limit helpers ---

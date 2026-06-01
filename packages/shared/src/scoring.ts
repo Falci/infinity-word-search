@@ -4,15 +4,41 @@
  * open tuning knobs — these defaults are a reasonable starting point, not a decision
  * recorded in an ADR. Tune freely.
  */
+import { wordValue } from "./wordvalue";
 
 export const BONUS_MULTIPLIERS = {
   /** First Player to find a given Occurrence. */
   firstFinder: 1.5,
   /** The Word is one of today's Daily Words. */
   daily: 2.0,
-  /** The Find landed on the secret Bounty Word. */
-  bounty: 10.0,
 } as const;
+
+/**
+ * The Bounty Word's reward grows with how long it has gone unclaimed (CONTEXT / ADR-0011):
+ * the longer a word is "wanted", the more its claim pays. Modelled as a multiplier that
+ * starts at `base` and rises `perHour` for every hour wanted, capped at `max`. At zero
+ * hours it equals the old flat Bounty multiplier, so a just-set Bounty pays as before.
+ */
+export const BOUNTY_TUNING = {
+  base: 10,
+  perHour: 2,
+  max: 100,
+} as const;
+
+/** The Bounty multiplier for a Word that has been wanted `hoursWanted` hours. */
+export function bountyMultiplier(hoursWanted: number): number {
+  const hours = Math.max(0, hoursWanted);
+  return Math.min(BOUNTY_TUNING.max, BOUNTY_TUNING.base + BOUNTY_TUNING.perHour * hours);
+}
+
+/**
+ * The points a Bounty Word is worth right now, before popularity decay and the
+ * firstFinder bonus — the figure shown to Players on the public wanted poster. Rises
+ * continuously with `hoursWanted`, so clients recompute it live.
+ */
+export function bountyEstimate(word: string, hoursWanted: number): number {
+  return Math.round(wordValue(word) * bountyMultiplier(hoursWanted));
+}
 
 /**
  * Popularity decay: 1 for a never-found Word, asymptotically shrinking as a Word is
@@ -30,13 +56,15 @@ export interface ScoreInput {
   readonly firstFinder: boolean;
   readonly daily: boolean;
   readonly bounty: boolean;
+  /** How long the claimed Bounty had been wanted (hours); only read when `bounty`. */
+  readonly bountyHoursWanted?: number;
 }
 
 export function scoreFind(input: ScoreInput): number {
   let multiplier = 1;
   if (input.firstFinder) multiplier *= BONUS_MULTIPLIERS.firstFinder;
   if (input.daily) multiplier *= BONUS_MULTIPLIERS.daily;
-  if (input.bounty) multiplier *= BONUS_MULTIPLIERS.bounty;
+  if (input.bounty) multiplier *= bountyMultiplier(input.bountyHoursWanted ?? 0);
 
   return Math.round(input.wordValue * popularityDecay(input.popularity) * multiplier);
 }

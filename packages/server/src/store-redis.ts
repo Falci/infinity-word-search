@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import type { LeaderboardEntry, LeaderboardWindow } from "@iws/shared";
-import type { Store } from "./store";
+import type { Store, BountyState, BountyClaim } from "./store";
 import { RATE_WINDOWS, MINT_THROTTLE } from "./limits";
 
 /**
@@ -9,19 +9,56 @@ import { RATE_WINDOWS, MINT_THROTTLE } from "./limits";
  * claim and the combined rate-limit check run as Lua scripts so they are race-free.
  */
 const BOUNTY_KEY = "bounty:current";
+const BOUNTY_SINCE = "bounty:since";
+const BOUNTY_ELIGIBLE = "bounty:eligible";
 const WORD_LB_ALL = "lb:word:all";
 const PLAYER_LB_ALL = "lb:player:all";
 const PLAYER_LB_24H = "lb:player:24h";
 const PLAYER_LASTHOUR = "player:lasthour";
 const HOUR_TTL_SEC = 25 * 3600; // hourly buckets live just over 24h
+const FOUND_TTL_SEC = 24 * 3600; // per-Player dedup set: sticky 24h, refreshed on add
+const SCORE_TTL_SEC = 30 * 24 * 3600; // all-time Score counter fades after long inactivity
 
-// Atomically claim the Bounty: if current == word, rotate to next and return 1.
-const CLAIM_BOUNTY = `
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-  redis.call('SET', KEYS[1], ARGV[2])
-  return 1
+const playerFoundKey = (id: string) => `player:found:${id}`;
+const playerScoreKey = (id: string) => `player:score:${id}`;
+const playerHourKey = (id: string) => `player:h:${id}`;
+
+// Seed the Bounty once: if none is set, load every secondary Word into the eligibility
+// SET, pick one as the initial Bounty (removing it so it can't recur), and stamp it.
+// KEYS = [current, since, eligible]; ARGV = [now, ...secondaryWords].
+const SEED_BOUNTY = `
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+for i = 2, #ARGV do
+  if redis.call('EXISTS', 'word:all:' .. ARGV[i]) == 0 then
+    redis.call('SADD', KEYS[3], ARGV[i])
+  end
 end
-return 0`;
+local pick = redis.call('SRANDMEMBER', KEYS[3])
+if pick then
+  redis.call('SREM', KEYS[3], pick)
+  redis.call('SET', KEYS[1], pick)
+  redis.call('SET', KEYS[2], ARGV[1])
+end
+return 1`;
+
+// Atomically claim the Bounty: if current == word, rotate to a random still-eligible
+// Word (removing it so it never recurs) stamped at nextSince, and return the OLD
+// since-stamp so the caller can price the wait; if the pool is empty, clear the Bounty.
+// Non-matching word returns nil. KEYS = [current, since, eligible]; ARGV = [word, nextSince].
+// Relies on Redis effects-replication (default since 5.0) for the SRANDMEMBER write.
+const CLAIM_BOUNTY = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return false end
+local since = redis.call('GET', KEYS[2])
+local nextWord = redis.call('SRANDMEMBER', KEYS[3])
+if nextWord then
+  redis.call('SREM', KEYS[3], nextWord)
+  redis.call('SET', KEYS[1], nextWord)
+  redis.call('SET', KEYS[2], ARGV[2])
+else
+  redis.call('DEL', KEYS[1])
+  redis.call('DEL', KEYS[2])
+end
+return since or '0'`;
 
 // Combined rate limit: KEYS are fixed-window counters, ARGV = [...maxes, ...ttlMs].
 // Phase 1 checks every window; only if all are within budget does phase 2 record.
@@ -49,6 +86,7 @@ export class RedisStore implements Store {
     const n = await this.redis.incr(`word:all:${word}`);
     await Promise.all([
       this.redis.zincrby(WORD_LB_ALL, 1, word),
+      this.redis.srem(BOUNTY_ELIGIBLE, word), // a found Word can never become the Bounty
       this.redis
         .multi()
         .zincrby(hourKey, 1, word)
@@ -58,18 +96,48 @@ export class RedisStore implements Store {
     return n;
   }
 
-  async recordPlayerScore(
+  async hasFoundOccurrence(playerId: string, occKey: string, _now: number): Promise<boolean> {
+    // Key TTL handles the sticky window: an expired dedup set simply doesn't exist, so
+    // SISMEMBER returns 0. `now` is only needed by the in-memory store.
+    return (await this.redis.sismember(playerFoundKey(playerId), occKey)) === 1;
+  }
+
+  async recordPlayerFind(
     playerId: string,
-    allTimeScore: number,
-    score24h: number,
+    occKey: string,
+    points: number,
     hourEpoch: number,
-  ): Promise<void> {
+    _now: number,
+  ): Promise<{ allTimeScore: number; score24h: number }> {
+    const foundKey = playerFoundKey(playerId);
+    const hourKey = playerHourKey(playerId);
+
+    // Dedup set + all-time Score, each with a refreshed TTL so they fade with inactivity.
+    const allTimeScore = await this.redis.incrby(playerScoreKey(playerId), points);
+    await this.redis
+      .multi()
+      .sadd(foundKey, occKey)
+      .pexpire(foundKey, FOUND_TTL_SEC * 1000)
+      .expire(playerScoreKey(playerId), SCORE_TTL_SEC)
+      .hincrby(hourKey, String(hourEpoch), points)
+      .expire(hourKey, HOUR_TTL_SEC)
+      .exec();
+
+    // 24h Score: sum the live trailing-24 hourly buckets.
+    const buckets = await this.redis.hgetall(hourKey);
+    let score24h = 0;
+    for (const [hour, p] of Object.entries(buckets)) {
+      if (Number(hour) > hourEpoch - 24) score24h += Number(p);
+    }
+
     await this.redis
       .multi()
       .zadd(PLAYER_LB_ALL, allTimeScore, playerId)
       .zadd(PLAYER_LB_24H, score24h, playerId)
       .zadd(PLAYER_LASTHOUR, hourEpoch, playerId)
       .exec();
+
+    return { allTimeScore, score24h };
   }
 
   async topWords(window: LeaderboardWindow, n: number, nowHour: number): Promise<LeaderboardEntry[]> {
@@ -122,17 +190,37 @@ export class RedisStore implements Store {
     return ok === 1;
   }
 
-  async getBounty(): Promise<string | null> {
-    return this.redis.get(BOUNTY_KEY);
+  async getBounty(): Promise<BountyState | null> {
+    const [word, since] = await this.redis.mget(BOUNTY_KEY, BOUNTY_SINCE);
+    if (!word) return null;
+    return { word, since: Number(since) || 0 };
   }
 
-  async setBountyIfUnset(word: string): Promise<void> {
-    await this.redis.set(BOUNTY_KEY, word, "NX");
+  async seedBounty(secondary: readonly string[], now: number): Promise<void> {
+    await this.redis.eval(
+      SEED_BOUNTY,
+      3,
+      BOUNTY_KEY,
+      BOUNTY_SINCE,
+      BOUNTY_ELIGIBLE,
+      String(now),
+      ...secondary,
+    );
   }
 
-  async claimBountyIfMatch(word: string, next: string): Promise<boolean> {
-    const claimed = await this.redis.eval(CLAIM_BOUNTY, 1, BOUNTY_KEY, word, next);
-    return claimed === 1;
+  async claimBountyIfMatch(word: string, nextSince: number): Promise<BountyClaim> {
+    const result = await this.redis.eval(
+      CLAIM_BOUNTY,
+      3,
+      BOUNTY_KEY,
+      BOUNTY_SINCE,
+      BOUNTY_ELIGIBLE,
+      word,
+      String(nextSince),
+    );
+    // Lua `false` (no match) → not claimed; otherwise the old since-stamp string.
+    if (result === false || result === null) return { claimed: false, since: 0 };
+    return { claimed: true, since: Number(result) || 0 };
   }
 
   private async zrev(key: string, n: number): Promise<LeaderboardEntry[]> {
