@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   generateChunk,
   localIndex,
@@ -17,26 +17,48 @@ import {
   cellToScreen,
   pan,
   zoomAt,
+  centerCell,
+  centerOn,
 } from "./camera";
 import { cellKeyXY, lineCells } from "./selection";
 
 export type Mode = "scroll" | "select";
 
+/** Imperative jump exposed to the parent (URL hash / coord modal / Random Spot). */
+export interface GridHandle {
+  goTo: (x: number, y: number) => void;
+}
+
 interface GridViewProps {
   mode: Mode;
   /** Global cell keys of the Player's own Finds, highlighted locally. */
   ownCells: Set<string>;
+  /** World Cell to centre on at first mount (from the URL hash). */
+  initialCenter: { x: number; y: number };
   onToggleMode: () => void;
   /** A completed, on-axis selection: the Line plus the Word it spells. */
   onSelect: (line: Line, word: string) => void;
+  /** Fired when the integer centre Cell changes (drives the HUD readout + URL hash). */
+  onPositionChange: (pos: { x: number; y: number }) => void;
 }
 
 const DOUBLE_TAP_MS = 280;
+const DEFAULT_CELL_PX = 34;
 
-export function GridView({ mode, ownCells, onToggleMode, onSelect }: GridViewProps) {
-  const ref = useRef<HTMLDivElement>(null);
+export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
+  { mode, ownCells, initialCenter, onToggleMode, onSelect, onPositionChange },
+  ref,
+) {
+  const el = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [cam, setCam] = useState<Camera>({ camX: -5, camY: -5, cellPx: 34 });
+  // Null until the viewport is measured, so the camera's first state is already centred
+  // on `initialCenter` — no flash at a placeholder origin, no spurious position report.
+  const [cam, setCam] = useState<Camera | null>(null);
+
+  // Latest values for the imperative goTo (avoids a stale closure between renders).
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const initial = useRef(initialCenter);
 
   // Selection-drag endpoints (in select mode).
   const [sel, setSel] = useState<{ start: Cell; current: Cell } | null>(null);
@@ -45,20 +67,47 @@ export function GridView({ mode, ownCells, onToggleMode, onSelect }: GridViewPro
   const lastTap = useRef(0);
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
-    ro.observe(el);
-    setSize({ w: el.clientWidth, h: el.clientHeight });
+    const node = el.current;
+    if (!node) return;
+    const ro = new ResizeObserver(() => setSize({ w: node.clientWidth, h: node.clientHeight }));
+    ro.observe(node);
+    setSize({ w: node.clientWidth, h: node.clientHeight });
     return () => ro.disconnect();
   }, []);
 
+  // Once the viewport has a size, place the camera on the initial position.
+  useEffect(() => {
+    if (cam || size.w === 0 || size.h === 0) return;
+    const base: Camera = { camX: 0, camY: 0, cellPx: DEFAULT_CELL_PX };
+    setCam(centerOn(base, initial.current.x, initial.current.y, size.w, size.h));
+  }, [cam, size]);
+
+  // Report the centre Cell upward whenever it changes.
+  const lastReported = useRef("");
+  useEffect(() => {
+    if (!cam || size.w === 0 || size.h === 0) return;
+    const pos = centerCell(cam, size.w, size.h);
+    const key = `${pos.x},${pos.y}`;
+    if (key !== lastReported.current) {
+      lastReported.current = key;
+      onPositionChange(pos);
+    }
+  }, [cam, size, onPositionChange]);
+
+  useImperativeHandle(ref, () => ({
+    goTo(x, y) {
+      const s = sizeRef.current;
+      setCam((c) => centerOn(c ?? { camX: 0, camY: 0, cellPx: DEFAULT_CELL_PX }, x, y, s.w || 1, s.h || 1));
+    },
+  }), []);
+
   function localPoint(e: React.PointerEvent): { x: number; y: number } {
-    const r = ref.current!.getBoundingClientRect();
+    const r = el.current!.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
   function onPointerDown(e: React.PointerEvent) {
+    if (!cam) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const p = localPoint(e);
     drag.current = { x: p.x, y: p.y, moved: false };
@@ -71,14 +120,14 @@ export function GridView({ mode, ownCells, onToggleMode, onSelect }: GridViewPro
 
   function onPointerMove(e: React.PointerEvent) {
     const d = drag.current;
-    if (!d) return;
+    if (!d || !cam) return;
     const p = localPoint(e);
     const dx = p.x - d.x;
     const dy = p.y - d.y;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) d.moved = true;
 
     if (mode === "scroll") {
-      setCam((c) => pan(c, dx, dy));
+      setCam((c) => (c ? pan(c, dx, dy) : c));
       drag.current = { x: p.x, y: p.y, moved: d.moved };
     } else if (sel) {
       const { gx, gy } = screenToCell(p.x, p.y, cam);
@@ -114,7 +163,7 @@ export function GridView({ mode, ownCells, onToggleMode, onSelect }: GridViewPro
 
   function onWheel(e: React.WheelEvent) {
     const p = localPoint(e as unknown as React.PointerEvent);
-    setCam((c) => zoomAt(c, e.deltaY < 0 ? 1.15 : 1 / 1.15, p.x, p.y));
+    setCam((c) => (c ? zoomAt(c, e.deltaY < 0 ? 1.15 : 1 / 1.15, p.x, p.y) : c));
   }
 
   // Highlighted cells for the in-progress selection.
@@ -128,11 +177,11 @@ export function GridView({ mode, ownCells, onToggleMode, onSelect }: GridViewPro
     }
   }
 
-  const chunks = size.w > 0 ? visibleChunks(cam, size.w, size.h) : [];
+  const chunks = cam && size.w > 0 ? visibleChunks(cam, size.w, size.h) : [];
 
   return (
     <div
-      ref={ref}
+      ref={el}
       className={`grid-view ${mode}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -140,40 +189,41 @@ export function GridView({ mode, ownCells, onToggleMode, onSelect }: GridViewPro
       onPointerCancel={onPointerUp}
       onWheel={onWheel}
     >
-      {chunks.map(({ cx, cy }) => {
-        const origin = cellToScreen(cx * 10, cy * 10, cam);
-        const data = generateChunk(cx, cy);
-        return (
-          <div
-            key={`${cx},${cy}`}
-            className="chunk"
-            style={{
-              transform: `translate(${origin.x}px, ${origin.y}px)`,
-              width: 10 * cam.cellPx,
-              height: 10 * cam.cellPx,
-              fontSize: Math.floor(cam.cellPx * 0.52),
-            }}
-          >
-            {Array.from({ length: 100 }, (_, i) => {
-              const lx = i % 10;
-              const ly = Math.floor(i / 10);
-              const gx = cx * 10 + lx;
-              const gy = cy * 10 + ly;
-              const key = cellKeyXY(gx, gy);
-              const cls = selKeys.has(key)
-                ? "cell sel"
-                : ownCells.has(key)
-                  ? "cell own"
-                  : "cell";
-              return (
-                <span key={i} className={cls} style={{ width: cam.cellPx, height: cam.cellPx }}>
-                  {data[localIndex(lx, ly)]}
-                </span>
-              );
-            })}
-          </div>
-        );
-      })}
+      {cam &&
+        chunks.map(({ cx, cy }) => {
+          const origin = cellToScreen(cx * 10, cy * 10, cam);
+          const data = generateChunk(cx, cy);
+          return (
+            <div
+              key={`${cx},${cy}`}
+              className="chunk"
+              style={{
+                transform: `translate(${origin.x}px, ${origin.y}px)`,
+                width: 10 * cam.cellPx,
+                height: 10 * cam.cellPx,
+                fontSize: Math.floor(cam.cellPx * 0.52),
+              }}
+            >
+              {Array.from({ length: 100 }, (_, i) => {
+                const lx = i % 10;
+                const ly = Math.floor(i / 10);
+                const gx = cx * 10 + lx;
+                const gy = cy * 10 + ly;
+                const key = cellKeyXY(gx, gy);
+                const cls = selKeys.has(key)
+                  ? "cell sel"
+                  : ownCells.has(key)
+                    ? "cell own"
+                    : "cell";
+                return (
+                  <span key={i} className={cls} style={{ width: cam.cellPx, height: cam.cellPx }}>
+                    {data[localIndex(lx, ly)]}
+                  </span>
+                );
+              })}
+            </div>
+          );
+        })}
     </div>
   );
-}
+});

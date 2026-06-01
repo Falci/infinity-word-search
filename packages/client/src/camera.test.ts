@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { type Camera, visibleChunks, screenToCell, cellToScreen, pan } from "./camera";
+import {
+  type Camera,
+  visibleChunks,
+  screenToCell,
+  cellToScreen,
+  pan,
+  centerCell,
+  centerOn,
+} from "./camera";
 
 const cam: Camera = { camX: 0, camY: 0, cellPx: 32 };
 
@@ -30,6 +38,24 @@ describe("screenToCell / cellToScreen", () => {
 
   it("maps a screen point past the left edge to a negative cell", () => {
     expect(screenToCell(-1, 0, cam)).toEqual({ gx: -1, gy: 0 });
+  });
+});
+
+describe("centerCell / centerOn", () => {
+  it("centerOn then centerCell round-trips an arbitrary world cell", () => {
+    for (const [x, y] of [
+      [0, 0],
+      [123, -456],
+      [-7, 8],
+    ] as const) {
+      const moved = centerOn(cam, x, y, 800, 600);
+      expect(centerCell(moved, 800, 600)).toEqual({ x, y });
+    }
+  });
+
+  it("keeps the zoom level while recentering", () => {
+    const moved = centerOn(cam, 50, 50, 800, 600);
+    expect(moved.cellPx).toBe(cam.cellPx);
   });
 });
 

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Line } from "@iws/shared";
-import { GridView, type Mode } from "./GridView";
+import { GridView, type GridHandle, type Mode } from "./GridView";
+import { CoordModal } from "./CoordModal";
 import { mintSession, submitFind, fetchDaily } from "./api";
 import {
   loadJwt,
@@ -9,6 +10,7 @@ import {
   saveOwnFindCells,
 } from "./storage";
 import { lineCells } from "./selection";
+import { readPosFromUrl, writePosToUrl, type Pos } from "./location";
 
 interface Toast {
   text: string;
@@ -23,6 +25,34 @@ export function App() {
   const [daily, setDaily] = useState<string[]>([]);
   const [ownCells, setOwnCells] = useState<Set<string>>(() => loadOwnFindCells());
   const [toast, setToast] = useState<Toast | null>(null);
+
+  // Where the viewport is centred, mirrored to the URL hash and the coord readout.
+  const grid = useRef<GridHandle>(null);
+  const [position, setPosition] = useState<Pos>(() => readPosFromUrl() ?? { x: 0, y: 0 });
+  const [coordOpen, setCoordOpen] = useState(false);
+
+  // GridView reports its centre as the Player pans; reflect it into state + the URL.
+  const handlePositionChange = useCallback((pos: Pos) => {
+    setPosition(pos);
+    writePosToUrl(pos);
+  }, []);
+
+  // Teleport the Grid (coord modal "Go", Random Spot, or a hash typed into the URL).
+  const jumpTo = useCallback((pos: Pos) => {
+    setPosition(pos);
+    writePosToUrl(pos);
+    grid.current?.goTo(pos.x, pos.y);
+  }, []);
+
+  // Honour the browser back/forward and manual hash edits.
+  useEffect(() => {
+    function onHash() {
+      const p = readPosFromUrl();
+      if (p) jumpTo(p);
+    }
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [jumpTo]);
 
   // Ensure a session exists (mint one if there's no JWT yet).
   useEffect(() => {
@@ -92,6 +122,16 @@ export function App() {
     <div className="app">
       <header className="hud">
         <div className="brand">∞ Word Search</div>
+        <button
+          className="coord"
+          onClick={() => setCoordOpen(true)}
+          title="Jump to a location"
+        >
+          <span className="coord-axis">X</span>
+          <span className="coord-val">{position.x}</span>
+          <span className="coord-axis">Y</span>
+          <span className="coord-val">{position.y}</span>
+        </button>
         <div className="score">Score {score}</div>
         <button
           className={`mode-btn ${mode}`}
@@ -109,13 +149,20 @@ export function App() {
 
       {ready ? (
         <GridView
+          ref={grid}
           mode={mode}
           ownCells={ownCells}
+          initialCenter={position}
           onToggleMode={() => setMode((m) => (m === "scroll" ? "select" : "scroll"))}
           onSelect={handleSelect}
+          onPositionChange={handlePositionChange}
         />
       ) : (
         <div className="loading">Starting a session…</div>
+      )}
+
+      {coordOpen && (
+        <CoordModal value={position} onJump={jumpTo} onClose={() => setCoordOpen(false)} />
       )}
 
       {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}

@@ -49,6 +49,27 @@ export function visibleChunks(cam: Camera, viewportW: number, viewportH: number)
   return out;
 }
 
+/** The integer world Cell at the centre of the viewport — the Player's "you are here". */
+export function centerCell(cam: Camera, viewportW: number, viewportH: number): { x: number; y: number } {
+  const { gx, gy } = screenToCell(viewportW / 2, viewportH / 2, cam);
+  return { x: gx, y: gy };
+}
+
+/** A camera (same zoom) whose viewport centre sits on world Cell `(x, y)`. */
+export function centerOn(
+  cam: Camera,
+  x: number,
+  y: number,
+  viewportW: number,
+  viewportH: number,
+): Camera {
+  return {
+    ...cam,
+    camX: x + 0.5 - viewportW / cam.cellPx / 2,
+    camY: y + 0.5 - viewportH / cam.cellPx / 2,
+  };
+}
+
 /** Pan by a pixel drag delta (camera moves opposite the drag). */
 export function pan(cam: Camera, dxPx: number, dyPx: number): Camera {
   return { ...cam, camX: cam.camX - dxPx / cam.cellPx, camY: cam.camY - dyPx / cam.cellPx };

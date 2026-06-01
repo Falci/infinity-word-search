@@ -69,6 +69,11 @@ Open <http://localhost:5173>: **drag** to pan, **scroll/pinch** to zoom, the **â
 button** or a **double-tap** toggles to select mode, then drag along a line to claim a
 word. Only your own Finds are highlighted (revealing others' would leak answers).
 
+The HUD shows your **X/Y** position; it lives in the URL hash (`#x,y`), so the address bar
+is always a shareable, permanent link to that spot on the eternal Grid â€” open one to land
+there. Click the readout to type exact coordinates or hit **Random Spot** to be flung
+somewhere fresh.
+
 ### Production notes (ADR-0006)
 
 Single long-lived Node process with Redis on the same box, behind a reverse proxy for
