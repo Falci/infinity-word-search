@@ -137,6 +137,7 @@ export function createApp(opts: AppOptions) {
       wordTimesFound: result.wordTimesFound,
       bountyHit: result.bountyHit,
       dailyHit: result.dailyHit,
+      breakdown: result.breakdown,
       allTimeScore: result.allTimeScore,
       score24h: result.score24h,
     };

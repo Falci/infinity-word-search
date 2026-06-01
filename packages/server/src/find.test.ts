@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { readRun, DIRECTIONS, createWordList, type Cell } from "@iws/shared";
+import {
+  readRun,
+  DIRECTIONS,
+  occurrenceKey,
+  cellAt,
+  createWordList,
+  type Cell,
+  type Direction,
+} from "@iws/shared";
 import { processFind, type FindDeps } from "./find";
 import { InMemoryStore } from "./store-memory";
 
@@ -51,6 +59,28 @@ describe("processFind", () => {
     const second = await processFind(d, "p1", request, ["ip:1", "player:p1"], now + 2000);
     expect(second.accepted).toBe(false);
     expect(second.reason).toBe("duplicate");
+  });
+
+  it("rejects re-finding the same Word at a DIFFERENT location (per-Word, ADR-0014)", async () => {
+    // Find a Word the Grid spells at two distinct Occurrences so the second is a genuine
+    // re-find elsewhere, not a replay of the same located claim.
+    const repeat = findRepeatedWord();
+    expect(repeat).not.toBeNull();
+    const { word, a, b } = repeat!;
+
+    const d = deps({ wordList: createWordList([word]) });
+    const first = await processFind(d, "p1", { word, ...a }, ["ip:1", "player:p1"], now);
+    expect(first.accepted).toBe(true);
+
+    // Same Player, same Word, a DIFFERENT Occurrence → rejected, no counter moves.
+    const second = await processFind(d, "p1", { word, ...b }, ["ip:1", "player:p1"], now + 2000);
+    expect(second.accepted).toBe(false);
+    expect(second.reason).toBe("duplicate");
+
+    // The repeat never reached Word Popularity: a fresh Player finding it reads count 2,
+    // not 3 — proof the rejected re-find did not inflate the all-time tally.
+    const other = await processFind(d, "p2", { word, ...a }, ["ip:2", "player:p2"], now + 4000);
+    expect(other.wordTimesFound).toBe(2);
   });
 
   it("is replay-proof: re-submitting an old Find never re-scores or re-tallies", async () => {
@@ -108,3 +138,36 @@ describe("processFind", () => {
     expect(later.points).toBeGreaterThan(soon.points);
   });
 });
+
+interface Occ {
+  readonly start: Cell;
+  readonly direction: Direction;
+}
+
+/**
+ * Scan the Grid near the origin for a Word string the Generator spells at two distinct
+ * Occurrences (different start cell and/or Direction). Deterministic — the Generator is a
+ * pure function of position — so the test that uses it is stable.
+ */
+function findRepeatedWord(): { word: string; a: Occ; b: Occ } | null {
+  const directions = Object.keys(DIRECTIONS) as Direction[];
+  const seen = new Map<string, Occ>();
+  for (let gx = 0; gx < 30; gx++) {
+    for (let gy = 0; gy < 30; gy++) {
+      const start = cellAt(gx, gy);
+      for (const direction of directions) {
+        for (let len = 3; len <= 5; len++) {
+          const word = readRun(start, DIRECTIONS[direction], len);
+          if (!/^[A-Z]+$/.test(word)) continue;
+          const here: Occ = { start, direction };
+          const prev = seen.get(word);
+          if (prev && occurrenceKey({ word, ...prev }) !== occurrenceKey({ word, ...here })) {
+            return { word, a: prev, b: here };
+          }
+          if (!prev) seen.set(word, here);
+        }
+      }
+    }
+  }
+  return null;
+}

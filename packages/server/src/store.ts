@@ -4,8 +4,9 @@ import type { LeaderboardEntry, LeaderboardWindow } from "@iws/shared";
  * The server's only persistence (ADR-0006): aggregate + bounded, plus per-Player state
  * that is TTL-bounded to ~24h (ADR-0012). Every method maps to a native Redis
  * primitive in the production implementation; an in-memory implementation backs tests
- * and local dev. There is still NO permanent (Player, Occurrence) table — the dedup set
- * is 24h-TTL'd and only prevents a Player re-scoring an Occurrence.
+ * and local dev. There is still NO permanent (Player, Word) table — the dedup set is
+ * 24h-TTL'd and only prevents a Player re-scoring a Word they have already found
+ * (ADR-0014, rekeyed from Occurrence to Word).
  */
 export interface Store {
   /** Increment an Occurrence's lifetime counter; returns the count after (the "Nth"). */
@@ -20,23 +21,25 @@ export interface Store {
   recordWordFind(word: string, hourEpoch: number): Promise<number>;
 
   /**
-   * Has this Player already found this Occurrence within the live dedup window? The
-   * server-side replay/dedup guard (ADR-0012): a replayed or rolled-back Find is
-   * rejected here before any shared counter moves. `now` lets the in-memory store
-   * model the sticky 24h TTL; the Redis store relies on key expiry and ignores it.
+   * Has this Player already scored this Word within the live dedup window? The
+   * server-side per-Word scoring guard (ADR-0014, amending ADR-0012's per-Occurrence
+   * guard): a Word a Player has found anywhere — replayed, rolled back, or genuinely
+   * re-found at a new spot — is rejected here before any shared counter moves. `now`
+   * lets the in-memory store model the sticky 24h TTL; the Redis store relies on key
+   * expiry and ignores it.
    */
-  hasFoundOccurrence(playerId: string, occKey: string, now: number): Promise<boolean>;
+  hasFoundWord(playerId: string, word: string, now: number): Promise<boolean>;
 
   /**
-   * Record an accepted Find for a Player: add the Occurrence to the dedup set (sticky
-   * 24h TTL, refreshed), add `points` to the all-time Score, add them to the current
-   * hourly bucket, update the bounded Player leaderboards, and return the Player's
+   * Record an accepted Find for a Player: add the Word to the dedup set (sticky 24h
+   * TTL, refreshed), add `points` to the all-time Score, add them to the current hourly
+   * bucket, update the bounded Player leaderboards, and return the Player's
    * authoritative totals AFTER this Find. The 24h Score is summed from the trailing-24
    * hourly buckets.
    */
   recordPlayerFind(
     playerId: string,
-    occKey: string,
+    word: string,
     points: number,
     hourEpoch: number,
     now: number,

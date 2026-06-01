@@ -16,7 +16,7 @@ const PLAYER_LB_ALL = "lb:player:all";
 const PLAYER_LB_24H = "lb:player:24h";
 const PLAYER_LASTHOUR = "player:lasthour";
 const HOUR_TTL_SEC = 25 * 3600; // hourly buckets live just over 24h
-const FOUND_TTL_SEC = 24 * 3600; // per-Player dedup set: sticky 24h, refreshed on add
+const FOUND_TTL_SEC = 24 * 3600; // per-Player found-Word set: sticky 24h, refreshed on add
 const SCORE_TTL_SEC = 30 * 24 * 3600; // all-time Score counter fades after long inactivity
 
 const playerFoundKey = (id: string) => `player:found:${id}`;
@@ -96,15 +96,15 @@ export class RedisStore implements Store {
     return n;
   }
 
-  async hasFoundOccurrence(playerId: string, occKey: string, _now: number): Promise<boolean> {
-    // Key TTL handles the sticky window: an expired dedup set simply doesn't exist, so
-    // SISMEMBER returns 0. `now` is only needed by the in-memory store.
-    return (await this.redis.sismember(playerFoundKey(playerId), occKey)) === 1;
+  async hasFoundWord(playerId: string, word: string, _now: number): Promise<boolean> {
+    // Key TTL handles the sticky window: an expired found-Word set simply doesn't exist,
+    // so SISMEMBER returns 0. `now` is only needed by the in-memory store.
+    return (await this.redis.sismember(playerFoundKey(playerId), word)) === 1;
   }
 
   async recordPlayerFind(
     playerId: string,
-    occKey: string,
+    word: string,
     points: number,
     hourEpoch: number,
     _now: number,
@@ -112,11 +112,11 @@ export class RedisStore implements Store {
     const foundKey = playerFoundKey(playerId);
     const hourKey = playerHourKey(playerId);
 
-    // Dedup set + all-time Score, each with a refreshed TTL so they fade with inactivity.
+    // Found-Word set + all-time Score, each with a refreshed TTL so they fade with inactivity.
     const allTimeScore = await this.redis.incrby(playerScoreKey(playerId), points);
     await this.redis
       .multi()
-      .sadd(foundKey, occKey)
+      .sadd(foundKey, word)
       .pexpire(foundKey, FOUND_TTL_SEC * 1000)
       .expire(playerScoreKey(playerId), SCORE_TTL_SEC)
       .hincrby(hourKey, String(hourEpoch), points)

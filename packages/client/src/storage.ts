@@ -1,7 +1,9 @@
+import type { FoundWord } from "./found";
+
 /** Browser-local persistence. The JWT in localStorage IS the Player identity — an
  * immutable bearer id (ADR-0012), written once at mint and never re-signed. */
 const JWT_KEY = "iws.jwt";
-const FINDS_KEY = "iws.finds"; // own Finds, highlighted locally only (never others')
+const FOUND_KEY = "iws.found"; // FoundWord[] — own Finds with colour/points, browser-lifetime
 
 export function loadJwt(): string | null {
   return localStorage.getItem(JWT_KEY);
@@ -11,15 +13,20 @@ export function saveJwt(jwt: string): void {
   localStorage.setItem(JWT_KEY, jwt);
 }
 
-/** Global cell keys ("gx,gy") of the Player's own Finds, for local highlighting. */
-export function loadOwnFindCells(): Set<string> {
+/**
+ * The Player's own Finds (ADR-0014): the browser-lifetime record that drives the Grid
+ * highlights, the side panel, and the client-side per-Word "already found" guard. Reset
+ * only by clearing storage, which yields a new Player.
+ */
+export function loadFoundWords(): FoundWord[] {
   try {
-    return new Set(JSON.parse(localStorage.getItem(FINDS_KEY) ?? "[]"));
+    const raw = JSON.parse(localStorage.getItem(FOUND_KEY) ?? "[]");
+    return Array.isArray(raw) ? (raw as FoundWord[]) : [];
   } catch {
-    return new Set();
+    return [];
   }
 }
 
-export function saveOwnFindCells(cells: Set<string>): void {
-  localStorage.setItem(FINDS_KEY, JSON.stringify([...cells]));
+export function saveFoundWords(found: readonly FoundWord[]): void {
+  localStorage.setItem(FOUND_KEY, JSON.stringify(found));
 }

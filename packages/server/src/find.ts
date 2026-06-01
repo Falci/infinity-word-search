@@ -5,6 +5,7 @@ import {
   scoreFind,
   type FindRequest,
   type WordList,
+  type ScoreBreakdown,
 } from "@iws/shared";
 import type { Store } from "./store";
 
@@ -25,6 +26,8 @@ export interface ProcessResult {
   readonly wordTimesFound: number;
   readonly bountyHit: boolean;
   readonly dailyHit: boolean;
+  /** The factor stack behind `points` (present only on an accepted Find). */
+  readonly breakdown?: ScoreBreakdown;
   /** The Player's authoritative totals after this Find (0 on a rejected Find). */
   readonly allTimeScore: number;
   readonly score24h: number;
@@ -69,10 +72,12 @@ export async function processFind(
     return reject("invalid");
   }
 
-  // 3. Server-side dedup (ADR-0012): the replay/rollback guard. Reject BEFORE touching
-  // any shared counter, so a replayed Find can never inflate the tallies.
+  // 3. Server-side dedup (ADR-0014): the per-Word scoring guard. A Player scores each
+  // Word once, so reject any Word already found — a replay, a rollback, or a genuine
+  // re-find at a new spot — BEFORE touching any shared counter, so neither a replay nor
+  // a farmed common Word can inflate the tallies (subsumes ADR-0012's per-Occurrence guard).
   const occKey = occurrenceKey(normalized);
-  if (await deps.store.hasFoundOccurrence(playerId, occKey, now)) {
+  if (await deps.store.hasFoundWord(playerId, normalized.word, now)) {
     return reject("duplicate");
   }
 
@@ -89,7 +94,7 @@ export async function processFind(
   const bountyHit = claim.claimed;
   const bountyHoursWanted = bountyHit ? (now - claim.since) / HOUR_MS : 0;
 
-  const points = scoreFind({
+  const breakdown = scoreFind({
     wordValue: wordValue(normalized.word),
     popularity: wordTimesFound - 1, // popularity as of just before this Find
     firstFinder,
@@ -97,12 +102,14 @@ export async function processFind(
     bounty: bountyHit,
     bountyHoursWanted,
   });
+  const points = breakdown.total;
 
-  // 5. Record the Find server-side (dedup set + Score + buckets + leaderboards) and read
-  // back the Player's authoritative totals.
+  // 5. Record the Find server-side (found-Word set + Score + buckets + leaderboards) and
+  // read back the Player's authoritative totals. The found-Word set is keyed by Word
+  // (ADR-0014), so re-finding it anywhere is rejected at step 3 next time.
   const { allTimeScore, score24h } = await deps.store.recordPlayerFind(
     playerId,
-    occKey,
+    normalized.word,
     points,
     hourEpoch,
     now,
@@ -115,6 +122,7 @@ export async function processFind(
     wordTimesFound,
     bountyHit,
     dailyHit,
+    breakdown,
     allTimeScore,
     score24h,
   };

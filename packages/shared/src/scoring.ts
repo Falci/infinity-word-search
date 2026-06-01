@@ -60,11 +60,42 @@ export interface ScoreInput {
   readonly bountyHoursWanted?: number;
 }
 
-export function scoreFind(input: ScoreInput): number {
-  let multiplier = 1;
-  if (input.firstFinder) multiplier *= BONUS_MULTIPLIERS.firstFinder;
-  if (input.daily) multiplier *= BONUS_MULTIPLIERS.daily;
-  if (input.bounty) multiplier *= bountyMultiplier(input.bountyHoursWanted ?? 0);
+/**
+ * The full factor stack behind a Find's points — one shared source of truth for both the
+ * authoritative total and the itemized receipt the client renders (CONTEXT: Score). Each
+ * multiplier is 1 when its bonus does not apply, so `total === round(base × every factor)`.
+ */
+export interface ScoreBreakdown {
+  /** Intrinsic Word Value (surprisal), before any decay or bonus. */
+  readonly base: number;
+  /** Popularity decay factor in (0, 1]. */
+  readonly popularityDecay: number;
+  /** First-finder multiplier: BONUS_MULTIPLIERS.firstFinder, or 1. */
+  readonly firstFinderMult: number;
+  /** Daily-Word multiplier: BONUS_MULTIPLIERS.daily, or 1. */
+  readonly dailyMult: number;
+  /** Bounty multiplier (time-scaled), or 1 when the Find did not claim the Bounty. */
+  readonly bountyMult: number;
+  /** The frozen, rounded points awarded. */
+  readonly total: number;
+}
 
-  return Math.round(input.wordValue * popularityDecay(input.popularity) * multiplier);
+export function scoreFind(input: ScoreInput): ScoreBreakdown {
+  const decay = popularityDecay(input.popularity);
+  const firstFinderMult = input.firstFinder ? BONUS_MULTIPLIERS.firstFinder : 1;
+  const dailyMult = input.daily ? BONUS_MULTIPLIERS.daily : 1;
+  const bountyMult = input.bounty ? bountyMultiplier(input.bountyHoursWanted ?? 0) : 1;
+
+  const total = Math.round(
+    input.wordValue * decay * firstFinderMult * dailyMult * bountyMult,
+  );
+
+  return {
+    base: input.wordValue,
+    popularityDecay: decay,
+    firstFinderMult,
+    dailyMult,
+    bountyMult,
+    total,
+  };
 }

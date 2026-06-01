@@ -61,6 +61,7 @@ export {
 } from "./validate";
 export {
   type ScoreInput,
+  type ScoreBreakdown,
   scoreFind,
   popularityDecay,
   BONUS_MULTIPLIERS,

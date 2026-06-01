@@ -21,8 +21,16 @@ import {
   centerOn,
 } from "./camera";
 import { cellKeyXY, lineCells } from "./selection";
+import { Receipt, type ReceiptData } from "./Receipt";
 
 export type Mode = "scroll" | "select";
+
+/** A transient "look here" pulse on a Cell; `key` restarts the animation on re-pin. */
+export interface Pulse {
+  readonly x: number;
+  readonly y: number;
+  readonly key: number;
+}
 
 /** Imperative jump exposed to the parent (URL hash / coord modal / Random Spot). */
 export interface GridHandle {
@@ -31,10 +39,14 @@ export interface GridHandle {
 
 interface GridViewProps {
   mode: Mode;
-  /** Global cell keys of the Player's own Finds, highlighted locally. */
-  ownCells: Set<string>;
+  /** Global cell key → the colours of the Player's own Words covering it (per-word highlights). */
+  cellColors: Map<string, string[]>;
   /** World Cell to centre on at first mount (from the URL hash). */
   initialCenter: { x: number; y: number };
+  /** A scoring receipt to float beside its found Word, or null. */
+  receipt: ReceiptData | null;
+  /** A Cell to pulse (a pinned Find), or null. */
+  pulse: Pulse | null;
   onToggleMode: () => void;
   /** A completed, on-axis selection: the Line plus the Word it spells. */
   onSelect: (line: Line, word: string) => void;
@@ -42,11 +54,36 @@ interface GridViewProps {
   onPositionChange: (pos: { x: number; y: number }) => void;
 }
 
+/** "#rrggbb" + alpha → an rgba() string. */
+function rgba(hex: string, alpha: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/**
+ * Inline style for a found Cell: a single Word gets a translucent fill + a solid ring in
+ * its colour; an overlap gets the colours banded across the fill plus layered rings, so
+ * both Words stay legible where they cross (CONTEXT: `[TE(C]A[T)REE]`).
+ */
+function foundCellStyle(colors: string[]): React.CSSProperties {
+  if (colors.length === 1) {
+    const c = colors[0]!;
+    return { background: rgba(c, 0.3), boxShadow: `inset 0 0 0 2px ${rgba(c, 0.95)}` };
+  }
+  const bands = colors
+    .map((c, i) => `${rgba(c, 0.34)} ${(i / colors.length) * 100}% ${((i + 1) / colors.length) * 100}%`)
+    .join(", ");
+  return {
+    background: `linear-gradient(135deg, ${bands})`,
+    boxShadow: `inset 0 0 0 2px ${rgba(colors[colors.length - 1]!, 0.95)}, inset 0 0 0 4px ${rgba(colors[0]!, 0.6)}`,
+  };
+}
+
 const DOUBLE_TAP_MS = 280;
 const DEFAULT_CELL_PX = 34;
 
 export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
-  { mode, ownCells, initialCenter, onToggleMode, onSelect, onPositionChange },
+  { mode, cellColors, initialCenter, receipt, pulse, onToggleMode, onSelect, onPositionChange },
   ref,
 ) {
   const el = useRef<HTMLDivElement>(null);
@@ -210,13 +247,20 @@ export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
                 const gx = cx * 10 + lx;
                 const gy = cy * 10 + ly;
                 const key = cellKeyXY(gx, gy);
-                const cls = selKeys.has(key)
-                  ? "cell sel"
-                  : ownCells.has(key)
-                    ? "cell own"
-                    : "cell";
+                const colors = cellColors.get(key);
+                let cls = "cell";
+                let extra: React.CSSProperties | undefined;
+                if (selKeys.has(key)) cls = "cell sel";
+                else if (colors) {
+                  cls = "cell found";
+                  extra = foundCellStyle(colors);
+                }
                 return (
-                  <span key={i} className={cls} style={{ width: cam.cellPx, height: cam.cellPx }}>
+                  <span
+                    key={i}
+                    className={cls}
+                    style={{ width: cam.cellPx, height: cam.cellPx, ...extra }}
+                  >
                     {data[localIndex(lx, ly)]}
                   </span>
                 );
@@ -224,6 +268,30 @@ export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
             </div>
           );
         })}
+
+      {cam && pulse && (
+        <div
+          key={pulse.key}
+          className="pulse-ring"
+          style={{
+            transform: `translate(${cellToScreen(pulse.x, pulse.y, cam).x}px, ${cellToScreen(pulse.x, pulse.y, cam).y}px)`,
+            width: cam.cellPx,
+            height: cam.cellPx,
+          }}
+        />
+      )}
+
+      {cam && receipt && (
+        <div
+          key={receipt.id}
+          className="receipt-anchor"
+          style={{
+            transform: `translate(${cellToScreen(receipt.cellX, receipt.cellY, cam).x}px, ${cellToScreen(receipt.cellX, receipt.cellY, cam).y}px)`,
+          }}
+        >
+          <Receipt data={receipt} />
+        </div>
+      )}
     </div>
   );
 });

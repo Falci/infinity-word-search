@@ -35,20 +35,29 @@ describe("InMemoryStore — occurrence + word tallies", () => {
   });
 });
 
-describe("InMemoryStore — player dedup + score (ADR-0012)", () => {
+describe("InMemoryStore — player dedup + score (ADR-0014)", () => {
   const DAY = 24 * HOUR;
 
-  it("records a found Occurrence and dedups it within the sticky window", async () => {
+  it("records a found Word and dedups it within the sticky window", async () => {
     const s = new InMemoryStore();
-    expect(await s.hasFoundOccurrence("p", "occ", 1000)).toBe(false);
-    await s.recordPlayerFind("p", "occ", 10, 0, 1000);
-    expect(await s.hasFoundOccurrence("p", "occ", 2000)).toBe(true);
+    expect(await s.hasFoundWord("p", "TREE", 1000)).toBe(false);
+    await s.recordPlayerFind("p", "TREE", 10, 0, 1000);
+    expect(await s.hasFoundWord("p", "TREE", 2000)).toBe(true);
   });
 
-  it("lets the dedup set lapse after ~24h of inactivity", async () => {
+  it("dedups a Word per Player, not per location — re-finding it anywhere is spent", async () => {
     const s = new InMemoryStore();
-    await s.recordPlayerFind("p", "occ", 10, 0, 1000);
-    expect(await s.hasFoundOccurrence("p", "occ", 1000 + DAY + 1)).toBe(false);
+    await s.recordPlayerFind("p", "CAT", 10, 0, 1000);
+    // Same Word, but the caller is keyed by Word, so a second spot reads as already found.
+    expect(await s.hasFoundWord("p", "CAT", 2000)).toBe(true);
+    // A different Player has not spent it.
+    expect(await s.hasFoundWord("q", "CAT", 2000)).toBe(false);
+  });
+
+  it("lets the found-Word set lapse after ~24h of inactivity", async () => {
+    const s = new InMemoryStore();
+    await s.recordPlayerFind("p", "TREE", 10, 0, 1000);
+    expect(await s.hasFoundWord("p", "TREE", 1000 + DAY + 1)).toBe(false);
   });
 
   it("accumulates the all-time Score and sums only the trailing-24 buckets for 24h", async () => {

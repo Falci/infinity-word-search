@@ -5,6 +5,7 @@
  */
 import type { Direction } from "./direction";
 import type { Cell } from "./address";
+import type { ScoreBreakdown } from "./scoring";
 
 /** POST /find request body. JWT travels in the Authorization header. */
 export interface FindRequest {
@@ -25,6 +26,12 @@ export interface FindResponse {
   readonly wordTimesFound: number;
   readonly bountyHit: boolean;
   readonly dailyHit: boolean;
+  /**
+   * The factor stack behind `points` — base Word Value, popularity decay, and each bonus
+   * multiplier — so the client can render an itemized receipt without re-deriving the
+   * scoring rules. Present only on an accepted Find.
+   */
+  readonly breakdown?: ScoreBreakdown;
   /**
    * The Player's authoritative totals AFTER this Find, read back from server state
    * (ADR-0012). Meaningful only when `accepted` (both 0 on a rejected Find). The JWT

@@ -18,10 +18,11 @@ export class InMemoryStore implements Store {
   /** playerId -> (hourEpoch -> points), the per-Player buckets the 24h Score sums. */
   private playerHourly = new Map<string, Map<number, number>>();
   /**
-   * playerId -> { occ, expiresAt }: the dedup set (ADR-0012). The whole set's expiry is
-   * pushed out on each add (sticky 24h TTL), mirroring the Redis key's refreshed PEXPIRE.
+   * playerId -> { words, expiresAt }: the per-Word dedup set (ADR-0014). The whole set's
+   * expiry is pushed out on each add (sticky 24h TTL), mirroring the Redis key's
+   * refreshed PEXPIRE.
    */
-  private playerFound = new Map<string, { occ: Set<string>; expiresAt: number }>();
+  private playerFound = new Map<string, { words: Set<string>; expiresAt: number }>();
   /** scope -> (windowStart -> count) fixed-window counters. */
   private rate = new Map<string, Map<number, number>>();
   private bounty: BountyState | null = null;
@@ -44,15 +45,15 @@ export class InMemoryStore implements Store {
     return n;
   }
 
-  async hasFoundOccurrence(playerId: string, occKey: string, now: number): Promise<boolean> {
+  async hasFoundWord(playerId: string, word: string, now: number): Promise<boolean> {
     const entry = this.playerFound.get(playerId);
     if (!entry || entry.expiresAt <= now) return false; // expired set reads as empty
-    return entry.occ.has(occKey);
+    return entry.words.has(word);
   }
 
   async recordPlayerFind(
     playerId: string,
-    occKey: string,
+    word: string,
     points: number,
     hourEpoch: number,
     now: number,
@@ -60,9 +61,9 @@ export class InMemoryStore implements Store {
     // Dedup set: reset if the sticky window had lapsed, then add and push the expiry out.
     let found = this.playerFound.get(playerId);
     if (!found || found.expiresAt <= now) {
-      this.playerFound.set(playerId, (found = { occ: new Set(), expiresAt: 0 }));
+      this.playerFound.set(playerId, (found = { words: new Set(), expiresAt: 0 }));
     }
-    found.occ.add(occKey);
+    found.words.add(word);
     found.expiresAt = now + FOUND_TTL_MS;
 
     // All-time Score: the server-side counter is now the source of truth.

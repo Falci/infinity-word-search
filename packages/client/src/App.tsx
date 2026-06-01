@@ -1,23 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   bountyEstimate,
   validateFind,
+  globalX,
+  globalY,
   MIN_FIND_LENGTH,
   type BountyResponse,
   type Line,
   type WordList,
 } from "@iws/shared";
-import { GridView, type GridHandle, type Mode } from "./GridView";
+import { GridView, type GridHandle, type Mode, type Pulse } from "./GridView";
 import { CoordModal } from "./CoordModal";
+import { SidePanel } from "./SidePanel";
+import { CountUp } from "./CountUp";
+import type { ReceiptData } from "./Receipt";
 import { mintSession, submitFind, fetchDaily, fetchBounty } from "./api";
 import { loadWordList } from "./wordlist";
+import { loadJwt, saveJwt, loadFoundWords, saveFoundWords } from "./storage";
 import {
-  loadJwt,
-  saveJwt,
-  loadOwnFindCells,
-  saveOwnFindCells,
-} from "./storage";
-import { lineCells } from "./selection";
+  cellColorsFrom,
+  colorForIndex,
+  foundWordSet,
+  type FoundWord,
+  type FoundSort,
+} from "./found";
 import { readPosFromUrl, writePosToUrl, type Pos } from "./location";
 
 interface Toast {
@@ -32,13 +38,32 @@ export function App() {
   const wordList = useRef<WordList | null>(null);
   const [ready, setReady] = useState(jwt.current !== null);
   const [mode, setMode] = useState<Mode>("scroll");
-  const [score, setScore] = useState(0);
+
+  // The Player's own Finds — the one model behind the highlights, the panel, and the
+  // client-side per-Word guard (ADR-0014). Persisted browser-side; reset on storage clear.
+  const [found, setFound] = useState<FoundWord[]>(() => loadFoundWords());
+  const cellColors = useMemo(() => cellColorsFrom(found), [found]);
+  const foundSet = useMemo(() => foundWordSet(found), [found]);
+
+  // The server is the source of truth for Score, but there is no /me endpoint, so on reload
+  // we seed the readout from the sum of our own stored Finds until the next Find refreshes it.
+  const [score, setScore] = useState(() => found.reduce((s, f) => s + f.points, 0));
+
   const [daily, setDaily] = useState<string[]>([]);
   const [bounty, setBounty] = useState<BountyResponse | null>(null);
   // Re-renders on a slow tick so the wanted Bounty's value climbs visibly over time.
   const [, setTick] = useState(0);
-  const [ownCells, setOwnCells] = useState<Set<string>>(() => loadOwnFindCells());
   const [toast, setToast] = useState<Toast | null>(null);
+
+  // Scoring receipt floated beside the last Find, and a "look here" pulse from a panel pin.
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const [pulse, setPulse] = useState<Pulse | null>(null);
+  const receiptTimer = useRef<number | undefined>(undefined);
+  const pulseTimer = useRef<number | undefined>(undefined);
+
+  // Side panel: sort order, and the drawer's open state on narrow screens.
+  const [sort, setSort] = useState<FoundSort>("recent");
+  const [panelOpen, setPanelOpen] = useState(false);
 
   const refreshBounty = useCallback(() => {
     fetchBounty()
@@ -64,6 +89,20 @@ export function App() {
     grid.current?.goTo(pos.x, pos.y);
   }, []);
 
+  // Recenter on a pinned Find and pulse it, so a tapped panel row is easy to spot.
+  const pinFind = useCallback(
+    (f: FoundWord) => {
+      const x = globalX(f.start);
+      const y = globalY(f.start);
+      jumpTo({ x, y });
+      setPulse({ x, y, key: Date.now() });
+      window.clearTimeout(pulseTimer.current);
+      pulseTimer.current = window.setTimeout(() => setPulse(null), 1100);
+      setPanelOpen(false); // close the drawer after a jump on narrow screens
+    },
+    [jumpTo],
+  );
+
   // Honour the browser back/forward and manual hash edits.
   useEffect(() => {
     function onHash() {
@@ -73,6 +112,14 @@ export function App() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, [jumpTo]);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(receiptTimer.current);
+      window.clearTimeout(pulseTimer.current);
+    },
+    [],
+  );
 
   // Ensure a session exists (mint one if there's no JWT yet).
   useEffect(() => {
@@ -119,9 +166,24 @@ export function App() {
     setTimeout(() => setToast(null), 2200);
   }
 
+  function showReceipt(data: ReceiptData) {
+    setReceipt(data);
+    window.clearTimeout(receiptTimer.current);
+    receiptTimer.current = window.setTimeout(() => setReceipt(null), 4000);
+  }
+
   async function handleSelect(line: Line, word: string) {
     if (!jwt.current) return;
     const claim = { word, direction: line.direction, start: line.start };
+
+    // Client-side per-Word guard (ADR-0014): a Word already in our own found-set is spent —
+    // block the re-submit before a round-trip, mirroring the local Word List check. A UX
+    // guard only; the server's found-Word set is the authoritative backstop.
+    if (foundSet.has(word.toUpperCase())) {
+      flash({ text: `Already found: ${word}`, kind: "bad" });
+      return;
+    }
+
     // Validate locally before spending a network round-trip (and a rate-limit slot) on a
     // Find the server would only reject. The Word is read off the Grid, so the geometric
     // check is satisfied by construction; the real filter here is lexical (Word ∈ Word
@@ -145,19 +207,38 @@ export function App() {
 
       if (res.accepted) {
         setScore(res.allTimeScore);
-        const next = new Set(ownCells);
-        for (const k of lineCells(line)) next.add(k);
-        setOwnCells(next);
-        saveOwnFindCells(next);
-        const bits = [`${word} +${res.points}`];
-        if (res.bountyHit) {
-          bits.push("💰 BOUNTY!");
-          refreshBounty(); // the wanted Word just rotated globally
+        const fw: FoundWord = {
+          word: word.toUpperCase(),
+          start: line.start,
+          direction: line.direction,
+          length: line.length,
+          color: colorForIndex(found.length),
+          points: res.points,
+          foundAt: Date.now(),
+        };
+        const next = [...found, fw];
+        setFound(next);
+        saveFoundWords(next);
+
+        if (res.breakdown) {
+          showReceipt({
+            word: fw.word,
+            color: fw.color,
+            points: res.points,
+            breakdown: res.breakdown,
+            cellX: globalX(line.start),
+            cellY: globalY(line.start),
+            id: fw.foundAt,
+          });
         }
-        if (res.dailyHit) bits.push("⭐ Daily");
-        if (res.occurrenceCount === 1) bits.push("🥇 first here");
-        else bits.push(`#${res.occurrenceCount} here`);
-        flash({ text: bits.join("  ·  "), kind: "good" });
+
+        // A claimed Bounty rotates the global target — surface it and refresh the poster.
+        if (res.bountyHit) {
+          flash({ text: `💰 BOUNTY claimed!  ${word} +${res.points}`, kind: "good" });
+          refreshBounty();
+        } else if (res.dailyHit) {
+          flash({ text: `⭐ Daily word!  ${word} +${res.points}`, kind: "good" });
+        }
       } else {
         const why =
           res.reason === "duplicate"
@@ -186,12 +267,22 @@ export function App() {
           <span className="coord-axis">Y</span>
           <span className="coord-val">{position.y}</span>
         </button>
-        <div className="score">Score {score}</div>
+        <div className="score">
+          Score <CountUp value={score} />
+        </div>
         <button
           className={`mode-btn ${mode}`}
           onClick={() => setMode((m) => (m === "scroll" ? "select" : "scroll"))}
         >
           {mode === "scroll" ? "✋ Pan" : "✏️ Select"}
+        </button>
+        <button
+          className="panel-toggle"
+          onClick={() => setPanelOpen((o) => !o)}
+          title="Found words"
+          aria-label="Toggle found-words panel"
+        >
+          ☰ {found.length}
         </button>
       </header>
 
@@ -218,8 +309,10 @@ export function App() {
         <GridView
           ref={grid}
           mode={mode}
-          ownCells={ownCells}
+          cellColors={cellColors}
           initialCenter={position}
+          receipt={receipt}
+          pulse={pulse}
           onToggleMode={() => setMode((m) => (m === "scroll" ? "select" : "scroll"))}
           onSelect={handleSelect}
           onPositionChange={handlePositionChange}
@@ -227,6 +320,16 @@ export function App() {
       ) : (
         <div className="loading">Starting a session…</div>
       )}
+
+      <SidePanel
+        found={found}
+        score={score}
+        sort={sort}
+        onSortChange={setSort}
+        onPin={pinFind}
+        open={panelOpen}
+        onClose={() => setPanelOpen(false)}
+      />
 
       {coordOpen && (
         <CoordModal value={position} onJump={jumpTo} onClose={() => setCoordOpen(false)} />
