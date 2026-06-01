@@ -11,6 +11,42 @@ export function localIndex(localX: number, localY: number): number {
   return localY * CHUNK_SIZE + localX;
 }
 
+/**
+ * The Pivot pattern (ADR-0010). The Generator's letter bias is *directional* — it
+ * leans on the previously generated Cell — so left-as-is it would only thicken
+ * horizontal-forward Words while vertical and reversed readings (which ADR-0009 lets
+ * Players Find) stay pure noise. Each Chunk therefore generates in one of four Stages
+ * that rotate / mirror the generation walk, so every reading axis gets its turn at
+ * being dense:
+ *
+ *  - `regular`        walk left→right (+x)   → favours H  (→)
+ *  - `pivot`          walk top→bottom (+y)   → favours V  (↓)
+ *  - `reverse`        walk right→left (−x)   → favours HR (←)
+ *  - `pivot-reverse`  walk bottom→top (−y)   → favours VR (↑)
+ *
+ * A Stage holds across a *block of STAGE_BLOCK Chunks* before flipping, so a biased
+ * run can carry the full ~20 Cells of two adjacent same-Stage Chunks — long enough for
+ * 10+ letter Words to fall out of the noise.
+ */
+export type GenStage = "regular" | "pivot" | "reverse" | "pivot-reverse";
+
+export const GEN_STAGES: readonly GenStage[] = ["regular", "pivot", "reverse", "pivot-reverse"];
+
+/** Chunks per block before the Stage flips (the ~20-Cell run reach). */
+export const STAGE_BLOCK = 2;
+
+/**
+ * Which Stage a Chunk generates in. Deterministic from the Chunk Coordinate: blocks of
+ * STAGE_BLOCK Chunks (on both axes) share a Stage, and successive blocks cycle through
+ * GEN_STAGES so all four are evenly tiled across the infinite Grid.
+ */
+export function stageFor(chunkX: number, chunkY: number): GenStage {
+  const blockX = Math.floor(chunkX / STAGE_BLOCK);
+  const blockY = Math.floor(chunkY / STAGE_BLOCK);
+  const phase = ((((blockX + blockY) % 4) + 4) % 4);
+  return GEN_STAGES[phase]!;
+}
+
 /** Weighted English letter draw from the shared tables. */
 function weightedLetter(rng: () => number): string {
   let r = rng() * TOTAL_WEIGHT;
@@ -31,26 +67,71 @@ function nextLetter(previous: string, rng: () => number): string {
 }
 
 /**
- * The Generator (ADR-0008): pure, deterministic, no seed parameter. Returns the
- * Chunk at the given Chunk Coordinate as a 100-char A–Z string indexed
- * `localY*10 + localX`. Each Cell biases off its left neighbour (or the top neighbour
- * for the left column), so short English-like runs emerge; the per-Chunk RNG stream
- * is seeded from the one eternal GRID_SEED plus the coordinate.
+ * Fill a Chunk in *walk space*: row by row (`v` outer, `u` inner), each Cell biasing off
+ * the previous Cell in the walk (the `u−1` neighbour, or the row above at a row start).
+ * Returned as `canon[v][u]`. Every Stage is a relabelling of these same letters, so a
+ * Chunk's content is one canonical biased fill seen from one of four orientations.
  */
-function computeChunk(chunkX: number, chunkY: number): string {
-  const rng = makeRng(`${GRID_SEED}:${chunkX}:${chunkY}`);
-  const cells = new Array<string>(CHUNK_AREA);
-
-  for (let y = 0; y < CHUNK_SIZE; y++) {
-    for (let x = 0; x < CHUNK_SIZE; x++) {
+function canonicalFill(rng: () => number): string[][] {
+  const canon: string[][] = [];
+  for (let v = 0; v < CHUNK_SIZE; v++) {
+    const row: string[] = [];
+    for (let u = 0; u < CHUNK_SIZE; u++) {
       let previous: string | null = null;
-      if (x > 0) previous = cells[localIndex(x - 1, y)]!;
-      else if (y > 0) previous = cells[localIndex(x, y - 1)]!;
+      if (u > 0) previous = row[u - 1]!;
+      else if (v > 0) previous = canon[v - 1]![u]!;
+      row[u] = previous ? nextLetter(previous, rng) : weightedLetter(rng);
+    }
+    canon[v] = row;
+  }
+  return canon;
+}
 
-      cells[localIndex(x, y)] = previous ? nextLetter(previous, rng) : weightedLetter(rng);
+/**
+ * Place a walk-space Cell `(u, v)` into the Chunk's Local Offset `(x, y)` for a Stage.
+ * `regular` is the identity; the others rotate (`pivot`, the transpose) and/or mirror
+ * the walk so its directional bias points along a different reading axis.
+ */
+function placeForStage(stage: GenStage, u: number, v: number): { x: number; y: number } {
+  const last = CHUNK_SIZE - 1;
+  switch (stage) {
+    case "regular":
+      return { x: u, y: v };
+    case "pivot":
+      return { x: v, y: u };
+    case "reverse":
+      return { x: last - u, y: v };
+    case "pivot-reverse":
+      return { x: v, y: last - u };
+  }
+}
+
+/**
+ * Compute the Chunk at `(chunkX, chunkY)` *as if* it used the given Stage. The real
+ * Generator picks the Stage via `stageFor`; this explicit form exists so the orientation
+ * behaviour is exact and testable, and for tooling. Pure and deterministic.
+ */
+export function computeStageChunk(chunkX: number, chunkY: number, stage: GenStage): string {
+  const rng = makeRng(`${GRID_SEED}:${chunkX}:${chunkY}`);
+  const canon = canonicalFill(rng);
+  const cells = new Array<string>(CHUNK_AREA);
+  for (let v = 0; v < CHUNK_SIZE; v++) {
+    for (let u = 0; u < CHUNK_SIZE; u++) {
+      const { x, y } = placeForStage(stage, u, v);
+      cells[localIndex(x, y)] = canon[v]![u]!;
     }
   }
   return cells.join("");
+}
+
+/**
+ * The Generator (ADR-0008): pure, deterministic, no seed parameter. Returns the Chunk at
+ * the given Chunk Coordinate as a 100-char A–Z string indexed `localY*10 + localX`. The
+ * Chunk's Stage (ADR-0010) is fixed by its coordinate, so generation stays a pure
+ * function of position.
+ */
+function computeChunk(chunkX: number, chunkY: number): string {
+  return computeStageChunk(chunkX, chunkY, stageFor(chunkX, chunkY));
 }
 
 // Pure-function memoization: the Generator is referentially transparent, so caching

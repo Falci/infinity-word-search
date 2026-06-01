@@ -34,8 +34,19 @@ left→right, localY runs top→bottom.
 **Generator**:
 The deterministic procedural function that produces the Grid's letters from a
 position. Weighted toward English (Markov chain) so real words emerge naturally.
-Client and server run the identical Generator.
+Each Chunk generates in one of four Stages (the Pivot pattern) so the bias points a
+different way in different regions. Client and server run the identical Generator.
 _Avoid_: seeder, noise function
+
+**Stage** (the Pivot pattern):
+The orientation a Chunk's Generator bias runs in — one of four: `regular` (→),
+`pivot` (↓), `reverse` (←), `pivot-reverse` (↑). Because the bias is directional, a
+single orientation would make only horizontal-forward Words dense; rotating and
+mirroring it per region spreads dense Words across every reading axis (ADR-0010). A
+Stage holds across a block of two Chunks before flipping, so a run can span ~20 Cells
+— long enough for 10+ letter Words. The Stage is a pure function of the Chunk
+Coordinate.
+_Avoid_: rotation, mode, phase, flip
 
 **Word List**:
 The static, finite dictionary a string must appear in to count as a valid Word.

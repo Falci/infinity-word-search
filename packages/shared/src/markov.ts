@@ -6,10 +6,12 @@
  * cannot drift.
  *
  * `gridModel` mirrors the Generator's per-letter conditional EXACTLY for the case the
- * Generator actually biases on — the preceding letter in reading order (the left
- * neighbour of a horizontal run): a `HINT_FOLLOW` chance of following a digraph hint,
- * otherwise an English-weighted draw. So horizontal-run surprisal is faithful by
- * construction; other orientations are a close approximation.
+ * Generator actually biases on — the preceding letter in walk order: a `HINT_FOLLOW`
+ * chance of following a digraph hint, otherwise an English-weighted draw. The Generator's
+ * Pivot Stages (ADR-0010) are rigid transforms of that same walk, so a run read along the
+ * Stage's favoured axis (horizontal or vertical) is faithful by construction; off-axis
+ * (diagonal) runs are a close approximation. Surprisal scores the Word's letters, not its
+ * position, so Word Value is independent of Stage either way.
  */
 
 export interface MarkovModel {

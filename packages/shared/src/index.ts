@@ -18,6 +18,11 @@ export {
 } from "./markov";
 export {
   generateChunk,
+  computeStageChunk,
+  stageFor,
+  type GenStage,
+  GEN_STAGES,
+  STAGE_BLOCK,
   localIndex,
   CHUNK_SIZE,
   CHUNK_AREA,
