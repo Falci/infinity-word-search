@@ -5,6 +5,13 @@ export interface Config {
   readonly redisUrl: string | null;
   readonly jwtSecret: string;
   readonly trustedProxyHops: number;
+  /**
+   * Directory of the built client to serve as static files. When set, the process
+   * serves the SPA at `/` and mounts the API under `/api` (single-origin deploy, e.g.
+   * the Docker image). When unset, the process is API-only at the root (local dev,
+   * where Vite serves the client and proxies `/api`).
+   */
+  readonly clientDir: string | null;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -20,5 +27,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // Number of trusted proxies in front of the process. 1 = the single local reverse
     // proxy of ADR-0006. Must match the deployment or per-IP limiting is spoofable.
     trustedProxyHops: Number(env.TRUSTED_PROXY_HOPS ?? 1),
+    clientDir: env.CLIENT_DIR ?? null,
   };
 }

@@ -1,4 +1,6 @@
+import { Hono } from "hono";
 import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Redis } from "ioredis";
 import { loadConfig } from "./config";
 import { createApp } from "./app";
@@ -31,13 +33,28 @@ console.log(`[iws] Word List loaded: ${wordList.size} words`);
 const featuredWords = loadFeaturedWords().filter((w) => wordList.has(w));
 console.log(`[iws] Secondary word list loaded: ${featuredWords.length} findable words`);
 
-const app = createApp({
+const api = createApp({
   store,
   jwtSecret: config.jwtSecret,
   wordList,
   featuredWords,
   trustedProxyHops: config.trustedProxyHops,
 });
+
+// In a single-origin deploy (the Docker image) the same process serves the built
+// client and the API: mount the API under /api so the client's `/api/*` calls resolve,
+// and serve the static SPA for everything else. The grid lives in the URL hash, so the
+// only HTML path the browser ever requests from the server is `/` — static serving of
+// the dist directory (which returns index.html for `/`) is enough; no SPA path fallback
+// is needed. Without CLIENT_DIR the process stays API-only at the root (local dev).
+let app: Hono = api;
+if (config.clientDir) {
+  const root = new Hono();
+  root.route("/api", api);
+  root.use("/*", serveStatic({ root: config.clientDir }));
+  app = root;
+  console.log(`[iws] serving client from ${config.clientDir}; API mounted under /api`);
+}
 
 serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
   console.log(`[iws] server listening on http://${config.host}:${info.port}`);

@@ -1,0 +1,21 @@
+# Keep the build context small and force a clean install inside the image.
+# node_modules MUST be excluded: a local pnpm install symlinks into an absolute
+# host store, which would be invalid inside the container.
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+**/coverage
+*.tsbuildinfo
+.git
+.github
+.env
+.env.*
+*.log
+.DS_Store
+Dockerfile
+.dockerignore
+compose.yaml
+README.md
+docs

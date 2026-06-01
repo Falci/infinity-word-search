@@ -1,0 +1,18 @@
+# Caddyfile for Infinity Word Search — install on the host (not in the container).
+#
+# Caddy is the sole public ingress (ADR-0013): it terminates TLS (auto Let's Encrypt for
+# iws.falci.me) and reverse-proxies to the app, which the compose stack publishes on
+# loopback at 127.0.0.1:3017 (APP_PORT). Caddy appends the real client IP as the last
+# X-Forwarded-For entry, which is exactly what the app reads with TRUSTED_PROXY_HOPS=1
+# (the default) — an attacker cannot forge it because they cannot reach the app directly.
+#
+# Install: put this at /etc/caddy/Caddyfile (or `import` it from your main one), then
+#   caddy validate --config /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+
+iws.falci.me {
+	# Compress responses (the ~1.2 MB word-list asset benefits most).
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:3017
+}
