@@ -97,10 +97,17 @@ export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
   sizeRef.current = size;
   const initial = useRef(initialCenter);
 
-  // Selection-drag endpoints (in select mode).
+  // Selection-drag endpoints (in select mode, or any right-button drag on desktop).
   const [sel, setSel] = useState<{ start: Cell; current: Cell } | null>(null);
-  // Pan / gesture bookkeeping.
-  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  // Pan / gesture bookkeeping. `select` marks a gesture that paints a selection rather
+  // than panning; `rightDrag` is the desktop right-button shortcut into selection.
+  const drag = useRef<{
+    x: number;
+    y: number;
+    moved: boolean;
+    select: boolean;
+    rightDrag: boolean;
+  } | null>(null);
   const lastTap = useRef(0);
 
   useEffect(() => {
@@ -145,10 +152,15 @@ export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
 
   function onPointerDown(e: React.PointerEvent) {
     if (!cam) return;
+    // Desktop right-button drag always pans the map, no matter the mode, so a Player can
+    // drag-select a Word with the left button and still pan with the right without toggling
+    // (touch has no second button, so it keeps the mode-driven gesture + double-tap toggle).
+    const rightDrag = e.pointerType === "mouse" && e.button === 2;
+    const select = mode === "select" && !rightDrag;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const p = localPoint(e);
-    drag.current = { x: p.x, y: p.y, moved: false };
-    if (mode === "select") {
+    drag.current = { x: p.x, y: p.y, moved: false, select, rightDrag };
+    if (select) {
       const { gx, gy } = screenToCell(p.x, p.y, cam);
       const c = { chunkX: 0, chunkY: 0, localX: gx, localY: gy } as Cell;
       setSel({ start: c, current: c });
@@ -163,12 +175,13 @@ export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
     const dy = p.y - d.y;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) d.moved = true;
 
-    if (mode === "scroll") {
-      setCam((c) => (c ? pan(c, dx, dy) : c));
-      drag.current = { x: p.x, y: p.y, moved: d.moved };
-    } else if (sel) {
+    if (d.select) {
       const { gx, gy } = screenToCell(p.x, p.y, cam);
-      setSel({ start: sel.start, current: { chunkX: 0, chunkY: 0, localX: gx, localY: gy } as Cell });
+      const current = { chunkX: 0, chunkY: 0, localX: gx, localY: gy } as Cell;
+      setSel((s) => (s ? { start: s.start, current } : s));
+    } else {
+      setCam((c) => (c ? pan(c, dx, dy) : c));
+      drag.current = { ...d, x: p.x, y: p.y };
     }
   }
 
@@ -176,8 +189,8 @@ export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
     const d = drag.current;
     drag.current = null;
 
-    // Double-tap toggles mode (works in either mode for discoverability).
-    if (d && !d.moved) {
+    // Double-tap toggles mode (touch affordance) — never from a right-button gesture.
+    if (d && !d.moved && !d.rightDrag) {
       const now = Date.now();
       if (now - lastTap.current < DOUBLE_TAP_MS) {
         onToggleMode();
@@ -188,12 +201,14 @@ export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
       lastTap.current = now;
     }
 
-    if (mode === "select" && sel) {
+    if (d?.select && sel) {
       const line = lineBetween(sel.start, sel.current);
       if (line) {
         const word = readRun(line.start, DIRECTIONS[line.direction], line.length);
         onSelect(line, word);
       }
+      setSel(null);
+    } else if (sel) {
       setSel(null);
     }
   }
@@ -225,6 +240,8 @@ export const GridView = forwardRef<GridHandle, GridViewProps>(function GridView(
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onWheel={onWheel}
+      // Right-button drag is a selection shortcut, so swallow the context menu on the Grid.
+      onContextMenu={(e) => e.preventDefault()}
     >
       {cam &&
         chunks.map(({ cx, cy }) => {

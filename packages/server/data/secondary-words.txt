@@ -101,7 +101,6 @@ arrest
 arrive
 arrow
 art
-artefact
 artist
 artwork
 ask

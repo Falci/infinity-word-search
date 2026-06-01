@@ -11,6 +11,8 @@ export const BONUS_MULTIPLIERS = {
   firstFinder: 1.5,
   /** The Word is one of today's Daily Words. */
   daily: 2.0,
+  /** The Find runs on a diagonal — harder to spot, so it pays more. */
+  diagonal: 1.25,
 } as const;
 
 /**
@@ -56,6 +58,8 @@ export interface ScoreInput {
   readonly firstFinder: boolean;
   readonly daily: boolean;
   readonly bounty: boolean;
+  /** The Find runs on a diagonal axis (CONTEXT / ADR-0009). */
+  readonly diagonal: boolean;
   /** How long the claimed Bounty had been wanted (hours); only read when `bounty`. */
   readonly bountyHoursWanted?: number;
 }
@@ -74,6 +78,8 @@ export interface ScoreBreakdown {
   readonly firstFinderMult: number;
   /** Daily-Word multiplier: BONUS_MULTIPLIERS.daily, or 1. */
   readonly dailyMult: number;
+  /** Diagonal multiplier: BONUS_MULTIPLIERS.diagonal, or 1. */
+  readonly diagonalMult: number;
   /** Bounty multiplier (time-scaled), or 1 when the Find did not claim the Bounty. */
   readonly bountyMult: number;
   /** The frozen, rounded points awarded. */
@@ -84,10 +90,11 @@ export function scoreFind(input: ScoreInput): ScoreBreakdown {
   const decay = popularityDecay(input.popularity);
   const firstFinderMult = input.firstFinder ? BONUS_MULTIPLIERS.firstFinder : 1;
   const dailyMult = input.daily ? BONUS_MULTIPLIERS.daily : 1;
+  const diagonalMult = input.diagonal ? BONUS_MULTIPLIERS.diagonal : 1;
   const bountyMult = input.bounty ? bountyMultiplier(input.bountyHoursWanted ?? 0) : 1;
 
   const total = Math.round(
-    input.wordValue * decay * firstFinderMult * dailyMult * bountyMult,
+    input.wordValue * decay * firstFinderMult * dailyMult * diagonalMult * bountyMult,
   );
 
   return {
@@ -95,6 +102,7 @@ export function scoreFind(input: ScoreInput): ScoreBreakdown {
     popularityDecay: decay,
     firstFinderMult,
     dailyMult,
+    diagonalMult,
     bountyMult,
     total,
   };

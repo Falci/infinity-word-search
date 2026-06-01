@@ -42,6 +42,12 @@ export function isReverse(direction: Direction): boolean {
   return direction === "HR" || direction === "VR" || direction === "DDR" || direction === "DUR";
 }
 
+/** True for the four diagonal Directions (the Find runs along both axes at once). */
+export function isDiagonal(direction: Direction): boolean {
+  const { dx, dy } = DIRECTIONS[direction];
+  return dx !== 0 && dy !== 0;
+}
+
 export function isDirection(value: string): value is Direction {
   return Object.prototype.hasOwnProperty.call(DIRECTIONS, value);
 }

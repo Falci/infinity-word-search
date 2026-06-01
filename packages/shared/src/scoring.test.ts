@@ -16,7 +16,14 @@ describe("popularityDecay", () => {
 });
 
 describe("scoreFind", () => {
-  const base = { wordValue: 40, popularity: 0, firstFinder: false, daily: false, bounty: false };
+  const base = {
+    wordValue: 40,
+    popularity: 0,
+    firstFinder: false,
+    daily: false,
+    bounty: false,
+    diagonal: false,
+  };
 
   it("pays the full Word Value (rounded) at zero popularity with no bonuses", () => {
     expect(scoreFind(base).total).toBe(40);
@@ -54,9 +61,17 @@ describe("scoreFind", () => {
       popularityDecay: 1,
       firstFinderMult: 1,
       dailyMult: 1,
+      diagonalMult: 1,
       bountyMult: 1,
       total: 40,
     });
+  });
+
+  it("pays a diagonal bonus for Finds on a diagonal axis", () => {
+    const straight = scoreFind(base);
+    const diagonal = scoreFind({ ...base, diagonal: true });
+    expect(diagonal.diagonalMult).toBe(BONUS_MULTIPLIERS.diagonal);
+    expect(diagonal.total).toBeGreaterThan(straight.total);
   });
 
   it("reports the multipliers it applied so the receipt can itemize them", () => {

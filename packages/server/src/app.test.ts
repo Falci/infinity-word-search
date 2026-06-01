@@ -161,4 +161,17 @@ describe("HTTP app", () => {
     expect(body.entries[0].name).toBe(realWord);
     expect(body.entries[0].score).toBe(1);
   });
+
+  it("GET /leaderboard?subject=longest ranks a found Word by its length", async () => {
+    const clock = { t: 1_700_000_000_000 };
+    const app = makeApp(clock);
+    const jwt = await mint(app);
+    await app.request(findReq(jwt, { word: realWord, direction: "DD", start }));
+
+    const res = await app.request("/leaderboard?subject=longest&n=10");
+    const body = await json(res);
+    expect(body.subject).toBe("longest");
+    expect(body.entries[0].name).toBe(realWord);
+    expect(body.entries[0].score).toBe(realWord.length);
+  });
 });

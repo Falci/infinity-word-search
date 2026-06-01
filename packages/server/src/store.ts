@@ -49,6 +49,13 @@ export interface Store {
   topPlayers(window: LeaderboardWindow, n: number, nowHour: number): Promise<LeaderboardEntry[]>;
 
   /**
+   * The longest distinct Words found anywhere on the Grid, ranked by length (each
+   * entry's `score` is the Word's length). All-time only — length is intrinsic, so no
+   * window applies; a Word qualifies the moment it has been found at least once.
+   */
+  topLongest(n: number): Promise<LeaderboardEntry[]>;
+
+  /**
    * Atomically check + record the combined rate-limit windows for every given scope
    * key. Returns true iff ALL windows for ALL scopes are within budget (and only
    * then are the hits recorded).

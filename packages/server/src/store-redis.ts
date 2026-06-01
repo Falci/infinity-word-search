@@ -12,6 +12,7 @@ const BOUNTY_KEY = "bounty:current";
 const BOUNTY_SINCE = "bounty:since";
 const BOUNTY_ELIGIBLE = "bounty:eligible";
 const WORD_LB_ALL = "lb:word:all";
+const WORD_LB_LONGEST = "lb:word:longest"; // distinct found Words scored by length
 const PLAYER_LB_ALL = "lb:player:all";
 const PLAYER_LB_24H = "lb:player:24h";
 const PLAYER_LASTHOUR = "player:lasthour";
@@ -86,6 +87,9 @@ export class RedisStore implements Store {
     const n = await this.redis.incr(`word:all:${word}`);
     await Promise.all([
       this.redis.zincrby(WORD_LB_ALL, 1, word),
+      // Length-scored board for the "longest" leaderboard; idempotent re-adds of the
+      // same Word keep its (constant) length score.
+      this.redis.zadd(WORD_LB_LONGEST, word.length, word),
       this.redis.srem(BOUNTY_ELIGIBLE, word), // a found Word can never become the Bounty
       this.redis
         .multi()
@@ -161,6 +165,10 @@ export class RedisStore implements Store {
       if (fresh.length >= n) break;
     }
     return fresh;
+  }
+
+  async topLongest(n: number): Promise<LeaderboardEntry[]> {
+    return this.zrev(WORD_LB_LONGEST, n);
   }
 
   async rateLimitOk(scopes: readonly string[], now: number): Promise<boolean> {

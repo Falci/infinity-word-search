@@ -66,11 +66,12 @@ export interface BountyResponse {
   readonly since: number;
 }
 
-export type LeaderboardSubject = "word" | "player";
+export type LeaderboardSubject = "word" | "player" | "longest";
 export type LeaderboardWindow = "all" | "24h";
 
 export interface LeaderboardEntry {
   readonly name: string; // Word string, or Player id
+  // For "word"/"player": a find/score count. For "longest": the Word's length.
   readonly score: number;
 }
 

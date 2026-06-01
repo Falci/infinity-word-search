@@ -4,6 +4,7 @@ import type { FoundWord } from "./found";
  * immutable bearer id (ADR-0012), written once at mint and never re-signed. */
 const JWT_KEY = "iws.jwt";
 const FOUND_KEY = "iws.found"; // FoundWord[] — own Finds with colour/points, browser-lifetime
+const HELP_SEEN_KEY = "iws.helpSeen"; // set once the welcome/help dialog has been shown
 
 export function loadJwt(): string | null {
   return localStorage.getItem(JWT_KEY);
@@ -29,4 +30,13 @@ export function loadFoundWords(): FoundWord[] {
 
 export function saveFoundWords(found: readonly FoundWord[]): void {
   localStorage.setItem(FOUND_KEY, JSON.stringify(found));
+}
+
+/** Whether the welcome/help dialog has been shown before (it auto-opens only once). */
+export function loadHelpSeen(): boolean {
+  return localStorage.getItem(HELP_SEEN_KEY) === "1";
+}
+
+export function saveHelpSeen(): void {
+  localStorage.setItem(HELP_SEEN_KEY, "1");
 }

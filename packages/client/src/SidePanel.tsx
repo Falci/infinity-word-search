@@ -1,5 +1,6 @@
 import { CountUp } from "./CountUp";
 import { sortFound, type FoundWord, type FoundSort } from "./found";
+import { GlobalRanks, type Ranks } from "./GlobalRanks";
 
 interface SidePanelProps {
   found: readonly FoundWord[];
@@ -8,6 +9,8 @@ interface SidePanelProps {
   onSortChange: (sort: FoundSort) => void;
   /** Recenter the Grid on this Find and pulse it. */
   onPin: (f: FoundWord) => void;
+  /** Global leaderboards (most-found + longest Words); null until they arrive. */
+  ranks: Ranks | null;
   /** Drawer open state (only meaningful on narrow screens; docked panels ignore it). */
   open: boolean;
   onClose: () => void;
@@ -19,9 +22,15 @@ const SORTS: { key: FoundSort; label: string }[] = [
   { key: "points", label: "Points" },
 ];
 
-/** A stable key for a Find — its Occurrence (start cell + direction) is unique. */
+/**
+ * A stable, unique React key for a Find. The Occurrence (start cell + direction) is NOT
+ * enough on its own: two different Words can share a start cell and Direction (CAT vs.
+ * CATS), so the Word and its length are part of the identity — otherwise re-sorting the
+ * list collides keys and React duplicates rows.
+ */
 function foundKey(f: FoundWord): string {
-  return `${f.start.chunkX},${f.start.chunkY},${f.start.localX},${f.start.localY},${f.direction}`;
+  const { chunkX, chunkY, localX, localY } = f.start;
+  return `${f.word}|${f.length}|${chunkX},${chunkY},${localX},${localY}|${f.direction}`;
 }
 
 export function SidePanel({
@@ -30,6 +39,7 @@ export function SidePanel({
   sort,
   onSortChange,
   onPin,
+  ranks,
   open,
   onClose,
 }: SidePanelProps) {
@@ -87,6 +97,8 @@ export function SidePanel({
           ))
         )}
       </div>
+
+      <GlobalRanks ranks={ranks} />
     </aside>
   );
 }

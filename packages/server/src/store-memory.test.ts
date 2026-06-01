@@ -33,6 +33,25 @@ describe("InMemoryStore — occurrence + word tallies", () => {
     const top = await s.topWords("24h", 10, 30);
     expect(top.find((e) => e.name === "OLD")!.score).toBe(1); // only the recent one
   });
+
+  it("ranks distinct found Words by length (each scored by its length)", async () => {
+    const s = new InMemoryStore();
+    await s.recordWordFind("CAT", 0);
+    await s.recordWordFind("ELEPHANT", 0);
+    await s.recordWordFind("ELEPHANT", 0); // re-finding doesn't double-count it
+    await s.recordWordFind("HORSE", 0);
+    const top = await s.topLongest(10);
+    expect(top.map((e) => e.name)).toEqual(["ELEPHANT", "HORSE", "CAT"]);
+    expect(top[0]).toEqual({ name: "ELEPHANT", score: 8 });
+  });
+
+  it("caps the longest board at n entries", async () => {
+    const s = new InMemoryStore();
+    await s.recordWordFind("AAAA", 0);
+    await s.recordWordFind("BBB", 0);
+    await s.recordWordFind("CC", 0);
+    expect(await s.topLongest(2)).toHaveLength(2);
+  });
 });
 
 describe("InMemoryStore — player dedup + score (ADR-0014)", () => {

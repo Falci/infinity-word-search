@@ -101,6 +101,14 @@ export class InMemoryStore implements Store {
     return rank(counts, n);
   }
 
+  async topLongest(n: number): Promise<LeaderboardEntry[]> {
+    // Every found Word is a key in wordAll, so rank those keys by length directly —
+    // no extra structure needed (the Redis store keeps a length-scored ZSET instead).
+    const byLength = new Map<string, number>();
+    for (const word of this.wordAll.keys()) byLength.set(word, word.length);
+    return rank(byLength, n);
+  }
+
   async rateLimitOk(scopes: readonly string[], now: number): Promise<boolean> {
     // Two-phase: peek every window for every scope; only commit if all are within budget.
     for (const scope of scopes) {

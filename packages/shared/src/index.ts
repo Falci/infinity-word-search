@@ -41,6 +41,7 @@ export {
   DIRECTIONS,
   ALL_DIRECTIONS,
   isDirection,
+  isDiagonal,
 } from "./direction";
 export { readCell, readRun } from "./grid";
 export { globalX, globalY, cellAt, lineBetween, type Line } from "./geometry";

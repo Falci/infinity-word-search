@@ -3,6 +3,7 @@ import {
   occurrenceKey,
   wordValue,
   scoreFind,
+  isDiagonal,
   type FindRequest,
   type WordList,
   type ScoreBreakdown,
@@ -100,6 +101,7 @@ export async function processFind(
     firstFinder,
     daily: dailyHit,
     bounty: bountyHit,
+    diagonal: isDiagonal(normalized.direction),
     bountyHoursWanted,
   });
   const points = breakdown.total;

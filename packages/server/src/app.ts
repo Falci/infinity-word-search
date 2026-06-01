@@ -164,7 +164,7 @@ export function createApp(opts: AppOptions) {
     return c.json(body);
   });
 
-  // Leaderboards: {word|player} × {all|24h}.
+  // Leaderboards: {word|player} × {all|24h}, plus {longest} (all-time, window ignored).
   app.get("/leaderboard", async (c) => {
     const subject = (c.req.query("subject") ?? "word") as LeaderboardSubject;
     const window = (c.req.query("window") ?? "all") as LeaderboardWindow;
@@ -174,7 +174,9 @@ export function createApp(opts: AppOptions) {
     const entries =
       subject === "player"
         ? await store.topPlayers(window, n, nowHour)
-        : await store.topWords(window, n, nowHour);
+        : subject === "longest"
+          ? await store.topLongest(n)
+          : await store.topWords(window, n, nowHour);
 
     const body: LeaderboardResponse = { subject, window, entries };
     return c.json(body);

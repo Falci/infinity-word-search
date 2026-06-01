@@ -11,12 +11,27 @@ import {
 } from "@iws/shared";
 import { GridView, type GridHandle, type Mode, type Pulse } from "./GridView";
 import { CoordModal } from "./CoordModal";
+import { HelpModal } from "./HelpModal";
 import { SidePanel } from "./SidePanel";
+import type { Ranks } from "./GlobalRanks";
 import { CountUp } from "./CountUp";
 import type { ReceiptData } from "./Receipt";
-import { mintSession, submitFind, fetchDaily, fetchBounty } from "./api";
+import {
+  mintSession,
+  submitFind,
+  fetchDaily,
+  fetchBounty,
+  fetchLeaderboard,
+} from "./api";
 import { loadWordList } from "./wordlist";
-import { loadJwt, saveJwt, loadFoundWords, saveFoundWords } from "./storage";
+import {
+  loadJwt,
+  saveJwt,
+  loadFoundWords,
+  saveFoundWords,
+  loadHelpSeen,
+  saveHelpSeen,
+} from "./storage";
 import {
   cellColorsFrom,
   colorForIndex,
@@ -65,10 +80,32 @@ export function App() {
   const [sort, setSort] = useState<FoundSort>("recent");
   const [panelOpen, setPanelOpen] = useState(false);
 
+  // The welcome/help dialog: auto-opens on a first-ever visit, reopenable from the header.
+  const [helpOpen, setHelpOpen] = useState(() => !loadHelpSeen());
+
+  // Global, cross-Player leaderboards (most-found + longest Words), top 10 each.
+  const [ranks, setRanks] = useState<Ranks | null>(null);
+
   const refreshBounty = useCallback(() => {
     fetchBounty()
       .then(setBounty)
       .catch(() => {});
+  }, []);
+
+  const refreshRanks = useCallback(() => {
+    Promise.all([
+      fetchLeaderboard("word", "all", 10),
+      fetchLeaderboard("longest", "all", 10),
+    ])
+      .then(([common, longest]) =>
+        setRanks({ common: common.entries, longest: longest.entries }),
+      )
+      .catch(() => {});
+  }, []);
+
+  const closeHelp = useCallback(() => {
+    setHelpOpen(false);
+    saveHelpSeen();
   }, []);
 
   // Where the viewport is centred, mirrored to the URL hash and the coord readout.
@@ -138,6 +175,11 @@ export function App() {
       .then((d) => setDaily([...d.words]))
       .catch(() => {});
   }, []);
+
+  // Load the global leaderboards once at startup; each accepted Find refreshes them.
+  useEffect(() => {
+    refreshRanks();
+  }, [refreshRanks]);
 
   // Fetch the Word List for local pre-Validation. Best-effort: on failure the local
   // lexical gate just stays off and the server remains the backstop.
@@ -219,6 +261,9 @@ export function App() {
         const next = [...found, fw];
         setFound(next);
         saveFoundWords(next);
+        refreshRanks(); // this Find shifts the global tallies
+
+
 
         if (res.breakdown) {
           showReceipt({
@@ -270,6 +315,14 @@ export function App() {
         <div className="score">
           Score <CountUp value={score} />
         </div>
+        <button
+          className="help-btn"
+          onClick={() => setHelpOpen(true)}
+          title="How to play"
+          aria-label="How to play"
+        >
+          ?
+        </button>
         <button
           className={`mode-btn ${mode}`}
           onClick={() => setMode((m) => (m === "scroll" ? "select" : "scroll"))}
@@ -327,6 +380,7 @@ export function App() {
         sort={sort}
         onSortChange={setSort}
         onPin={pinFind}
+        ranks={ranks}
         open={panelOpen}
         onClose={() => setPanelOpen(false)}
       />
@@ -335,12 +389,14 @@ export function App() {
         <CoordModal value={position} onJump={jumpTo} onClose={() => setCoordOpen(false)} />
       )}
 
+      {helpOpen && <HelpModal onClose={closeHelp} />}
+
       {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}
 
       <div className="hint">
         {mode === "scroll"
           ? "Drag to pan · scroll to zoom · double-tap to start selecting"
-          : "Drag along a line to claim a word · double-tap to pan"}
+          : "Drag along a line to claim a word · right-drag to pan · double-tap to pan"}
       </div>
     </div>
   );

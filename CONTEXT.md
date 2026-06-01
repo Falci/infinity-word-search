@@ -90,8 +90,9 @@ the rolling Leaderboard.
 **Score**:
 A Player's personal points from their Finds. Each Find earns its Word Value, decayed
 by the Word's current Popularity (the more a Word has been found, the less it pays),
-times bonuses (first finder of an Occurrence, a Daily Word, the Bounty Word — whose
-bonus grows with how long it has been wanted); the amount is frozen at find time. A
+times bonuses (first finder of an Occurrence, a Daily Word, a diagonal Find — harder
+to spot, so it pays more — and the Bounty Word, whose bonus grows with how long it has
+been wanted); the amount is frozen at find time. A
 Player scores each **Word** at most once — re-finding a Word already found, at any
 location, earns nothing and moves no counter (ADR-0014). The
 server keeps each active Player's Score in two forms — an all-time total (monotonic)

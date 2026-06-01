@@ -220,9 +220,11 @@ body,
   position: absolute;
   left: 8px;
   bottom: 8px;
-  min-width: 152px;
-  padding: 8px 10px;
-  font-size: 12px;
+  min-width: 220px;
+  width: max-content;
+  max-width: 280px;
+  padding: 10px 13px;
+  font-size: 13px;
   background: #0d131bf5;
   border: 1px solid #2a3645;
   border-left: 3px solid var(--word-color, var(--accent));
@@ -254,8 +256,12 @@ body,
 .receipt-row {
   display: flex;
   justify-content: space-between;
-  gap: 14px;
+  gap: 18px;
   color: #9fb0c4;
+  white-space: nowrap;
+}
+.receipt-label {
+  white-space: nowrap;
 }
 .receipt-value {
   font-variant-numeric: tabular-nums;
@@ -574,6 +580,148 @@ body,
 .panel-pin:hover {
   opacity: 1;
   background: #1c2430;
+}
+
+/* Header "?" — opens the welcome/help dialog. Round, quiet, sits with the other HUD buttons. */
+.help-btn {
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid #2a3645;
+  background: #161c26;
+  color: #9fb0c4;
+  line-height: 1;
+}
+.help-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ── Welcome / how-to-play dialog ─────────────────────────────────────────── */
+.modal.help {
+  width: min(440px, calc(100vw - 32px));
+}
+.help-facts {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.help-facts li {
+  display: flex;
+  gap: 11px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #b3c0d1;
+}
+.help-facts strong {
+  color: var(--letter);
+  font-weight: 700;
+}
+.help-icon {
+  flex: none;
+  width: 22px;
+  text-align: center;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+/* ── Global ranks (cross-Player leaderboards in the side panel) ───────────── */
+.ranks {
+  border-top: 1px solid #1c2430;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #0a0e14aa;
+}
+.ranks-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ranks-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #6b7787;
+}
+.ranks-tabs {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+.ranks-tab {
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #2a3645;
+  background: #11161d;
+  color: #9fb0c4;
+}
+.ranks-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #06101f;
+  font-weight: 700;
+}
+.ranks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 230px;
+  overflow-y: auto;
+}
+.ranks-empty {
+  padding: 12px 4px;
+  font-size: 12px;
+  color: #6b7787;
+  text-align: center;
+}
+.ranks-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.ranks-row:hover {
+  background: #161c26;
+}
+.ranks-pos {
+  flex: none;
+  width: 1.6ch;
+  text-align: right;
+  color: #6b7787;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.ranks-word {
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ranks-metric {
+  margin-left: auto;
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (min-width: 900px) {

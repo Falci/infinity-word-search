@@ -31,6 +31,9 @@ function rows(b: ScoreBreakdown): Row[] {
   if (b.dailyMult > 1) {
     out.push({ label: "⭐ Daily", value: `×${b.dailyMult}`, kind: "bonus" });
   }
+  if (b.diagonalMult > 1) {
+    out.push({ label: "◇ Diagonal", value: `×${b.diagonalMult}`, kind: "bonus" });
+  }
   if (b.bountyMult > 1) {
     out.push({ label: "💰 Bounty", value: `×${b.bountyMult}`, kind: "bonus" });
   }

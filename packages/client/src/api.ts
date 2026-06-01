@@ -39,8 +39,9 @@ export async function fetchBounty(): Promise<BountyResponse> {
 
 export async function fetchLeaderboard(
   subject: LeaderboardSubject,
-  window: LeaderboardWindow,
+  window: LeaderboardWindow = "all",
+  n = 50,
 ): Promise<LeaderboardResponse> {
-  const res = await fetch(`${BASE}/leaderboard?subject=${subject}&window=${window}`);
+  const res = await fetch(`${BASE}/leaderboard?subject=${subject}&window=${window}&n=${n}`);
   return res.json();
 }
